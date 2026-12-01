@@ -18,6 +18,15 @@
   let showRejected = $state(false);
   let openSeasons = $state<Record<number, boolean>>({});
   let confirmDelete = $state(false);
+  // The clip maker, opened on an episode or a video from its row.
+  let clipping = $state<HTMLElement | null>(null);
+  let clipOpen = $state(false);
+  let clipEpisode = $state(0);
+  function clipFrom(e: Episode) {
+    clipEpisode = e.id;
+    clipOpen = true;
+    requestAnimationFrame(() => clipping?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  }
   let deleteFiles = $state(false);
   let recycleDays = $state(7);
   api.get('/recycle').then((r) => (recycleDays = r.days)).catch(() => {});
@@ -437,7 +446,7 @@
           </div>
         {/if}
         {#if !t.offline && (t.kind === 'movie' ? t.files.some((f) => !f.compact_of) : t.episodes.some((e) => e.file_id))}
-          <div class="clipping"><ClipMaker titleId={t.id} kind={t.kind} episodes={t.episodes} watched={t.watched_episodes ?? {}} filmPosition={t.kind === 'movie' && t.watched && !t.watched.done ? (t.watched.position ?? 0) : 0} /></div>
+          <div class="clipping" bind:this={clipping}><ClipMaker titleId={t.id} kind={t.kind} channel={!!t.channel} bind:open={clipOpen} bind:episodeId={clipEpisode} episodes={t.episodes} watched={t.watched_episodes ?? {}} filmPosition={t.kind === 'movie' && t.watched && !t.watched.done ? (t.watched.position ?? 0) : 0} /></div>
         {/if}
         {#if app.manages && t.channel}
         <!-- A channel: its videos come from its site, so there is nothing to search for or monitor. -->
@@ -603,6 +612,7 @@
                     {#if app.manages && aired(e) && !locked && !t.channel}<button class="btn small ghost" disabled={!!searching} onclick={() => search({ episode: e.id }, true, `e${e.id}`)} aria-label="Search for episode {e.episode}">{searching === `e${e.id}` ? '…' : 'Search'}</button>{/if}
                     {#if f && t.channel}<button class="btn small ghost" class:primary={!!readyVideo[f.id]} disabled={!!savingVideo[f.id]} title="Saves the video to this device: on a phone, Save Video in the share sheet puts it in Photos" onclick={() => saveVideo(e, f)}>{savingVideo[f.id] ? 'Fetching…' : readyVideo[f.id] ? 'Save it now' : 'Save'}</button>{/if}
                     {#if f && t.channel && shared.address}<button class="btn small ghost" title="A link that plays it for anyone on the internet, at {shared.address}" onclick={() => shareVideo(f)}>{shareOf(f)?.state === 'making' ? 'Sharing…' : shareOf(f) ? 'Shared link' : 'Share'}</button>{/if}
+                    {#if f && !t.offline}<button class="btn small ghost" title="Cut a clip from it, chosen by what is said" onclick={() => clipFrom(e)}>Clip</button>{/if}
                     {#if e.video?.url}<a class="btn small ghost" href={e.video.url} target="_blank" rel="noreferrer" title="The video on {t.network ?? 'its site'}">Source</a>{/if}
                     {#if f && app.manages}<button class="btn small ghost" aria-expanded={!!openSubs[e.id]} onclick={() => (openSubs[e.id] = !openSubs[e.id])}>Subtitles</button>{/if}
                     {#if f && app.manages}<button class="btn small ghost danger" onclick={() => deleteFile(f)}>Delete</button>{/if}

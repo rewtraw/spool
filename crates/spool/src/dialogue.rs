@@ -21,6 +21,7 @@ use crate::app::App;
 use crate::captions::Source;
 use crate::db::now;
 use crate::embed::{Embedder, DIMENSIONS, MODEL};
+use crate::locations::Placement;
 use crate::models::{Episode, Kind, MediaFile, Title};
 use crate::subs::Cue;
 use anyhow::{anyhow, Result};
@@ -639,8 +640,6 @@ impl App {
         let places = self.placement();
         let mut out = vec![];
         for title in self.db.titles(None)? {
-            // A video from a site comes with the site's captions or none; OpenSubtitles has none for it.
-            let can_take = places.locked(&title).is_none() && title.channel.is_none();
             let files: Vec<(MediaFile, Option<i64>)> = match title.kind {
                 Kind::Movie => self.film_file(&title)?.into_iter().map(|f| (f, None)).collect(),
                 Kind::Series => {
@@ -651,35 +650,63 @@ impl App {
                     episodes.into_iter().filter_map(|e| Some((by_id.remove(&e.file_id?)?, Some(e.id)))).collect()
                 }
             };
-            for (mut file, episode_id) in files {
-                let mut source = readable(&title, &file, language);
+            for (file, episode_id) in files {
                 // Subtitles put beside a file by hand are noticed within a day.
-                if source.is_none() && file.base.is_none() && places.online_at(&title.path) {
-                    let due = self.dialogue.looked_beside.lock().get(&file.id).is_none_or(|at| now() - at > 86400);
-                    if due {
-                        self.dialogue.looked_beside.lock().insert(file.id, now());
-                        if let Ok(found) = self.find_sidecars(file.id) {
-                            file.subtitles = found;
-                            source = readable(&title, &file, language);
-                        }
-                    }
-                }
-                let mark = format!("{} {} {}", file.rel_path, file.size, source.as_ref().map(|s| s.1.as_str()).unwrap_or("none"));
-                let streams = file.media_info.as_ref().map(crate::captions::streams_of).unwrap_or_default();
-                out.push(Want {
-                    file_id: file.id,
-                    title_id: title.id,
-                    episode_id,
-                    path: title.file_path(&file),
-                    source: source.map(|s| s.0),
-                    mark,
-                    streams,
-                    away: !places.online_at(title.folder_of(&file)),
-                    can_take: can_take && file.base.is_none(),
-                });
+                let look = self.dialogue.looked_beside.lock().get(&file.id).is_none_or(|at| now() - at > 86400);
+                out.push(self.dialogue_want(&title, file, episode_id, &places, language, look));
             }
         }
         Ok(out)
+    }
+
+    /// What there is to read of one file of a title. With `look`, any subtitles put beside it
+    /// since it was last looked at are found first, when it has none to read.
+    fn dialogue_want(&self, title: &Title, mut file: MediaFile, episode_id: Option<i64>, places: &Placement, language: &str, look: bool) -> Want {
+        let mut source = readable(title, &file, language);
+        if look && source.is_none() && file.base.is_none() && places.online_at(&title.path) {
+            self.dialogue.looked_beside.lock().insert(file.id, now());
+            if let Ok(found) = self.find_sidecars(file.id) {
+                file.subtitles = found;
+                source = readable(title, &file, language);
+            }
+        }
+        // A video from a site comes with the site's captions or none; OpenSubtitles has none for it.
+        let can_take = places.locked(title).is_none() && title.channel.is_none() && file.base.is_none();
+        Want {
+            file_id: file.id,
+            title_id: title.id,
+            episode_id,
+            path: title.file_path(&file),
+            mark: format!("{} {} {}", file.rel_path, file.size, source.as_ref().map(|s| s.1.as_str()).unwrap_or("none")),
+            source: source.map(|s| s.0),
+            streams: file.media_info.as_ref().map(crate::captions::streams_of).unwrap_or_default(),
+            away: !places.online_at(title.folder_of(&file)),
+            can_take,
+        }
+    }
+
+    /// Everything said in a film or an episode, to choose a clip from: read from the index, or
+    /// read now when the index has not come to it yet, as with a video just fetched.
+    pub async fn transcript(&self, title_id: i64, episode_id: Option<i64>) -> Result<Option<(i64, Vec<Line>)>> {
+        if let Some(read) = self.dialogue.transcript(title_id, episode_id)? {
+            return Ok(Some(read));
+        }
+        let Some(title) = self.db.title(title_id)? else { return Ok(None) };
+        let episode = episode_id.map(|id| self.db.episode(id)).transpose()?.flatten();
+        let Ok((file, _)) = self.clip_source(&title, episode.as_ref()) else { return Ok(None) };
+        let (Some(language), Some(tool)) = (crate::subs::language_code(&self.settings.general().language).map(str::to_string), self.ffmpeg_path()) else { return Ok(None) };
+        let app = self.clone();
+        let want = tokio::task::spawn_blocking(move || {
+            let places = app.placement();
+            app.dialogue_want(&title, file, episode_id, &places, &language, true)
+        })
+        .await?;
+        let Some(source) = want.source.as_ref().filter(|_| !want.away) else { return Ok(None) };
+        let cues = crate::captions::every_line(&tool, &want.path, source, &want.streams, &AtomicBool::new(false)).await?;
+        self.dialogue.put(&want, &tidy(cues))?;
+        // What it says is placed by meaning on the index's next round.
+        self.dialogue.wake.notify_one();
+        self.dialogue.transcript(title_id, episode_id)
     }
 
     /// The model, fetched and read the first time it is wanted.

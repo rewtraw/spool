@@ -429,7 +429,7 @@ impl App {
 
     /// The file a clip of a title, or of one of its episodes, is cut from, and what it is
     /// called.
-    fn clip_source(&self, title: &Title, episode: Option<&Episode>) -> Result<(MediaFile, String)> {
+    pub(crate) fn clip_source(&self, title: &Title, episode: Option<&Episode>) -> Result<(MediaFile, String)> {
         let file = match (title.kind, episode) {
             (Kind::Movie, _) => self.film_file(title)?.ok_or_else(|| anyhow!("{} has no file to cut a clip from", title.title))?,
             (Kind::Series, None) => bail!("say which episode of {} to cut it from", title.title),

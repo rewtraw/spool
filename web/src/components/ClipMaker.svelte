@@ -1,12 +1,21 @@
 <script lang="ts">
-  // Cut a clip from a film, or from one episode of a series.
+  // Cut a clip from a film, or from one episode of a series or one video of a channel.
+  // The page it is on can open it on an episode by binding `open` and `episodeId`.
   import { api, type Episode, type SaidLine, type Watched } from '../lib/api';
-  import { clock } from '../lib/format';
+  import { clock, fullDate } from '../lib/format';
   import MomentFinder from './MomentFinder.svelte';
 
-  let { titleId, kind, episodes = [], watched = {}, filmPosition = 0 }: { titleId: number; kind: 'movie' | 'series'; episodes?: Episode[]; watched?: Record<number, Watched>; filmPosition?: number } = $props();
+  let {
+    titleId,
+    kind,
+    channel = false,
+    episodes = [],
+    watched = {},
+    filmPosition = 0,
+    open = $bindable(false),
+    episodeId = $bindable(0),
+  }: { titleId: number; kind: 'movie' | 'series'; channel?: boolean; episodes?: Episode[]; watched?: Record<number, Watched>; filmPosition?: number; open?: boolean; episodeId?: number } = $props();
 
-  let open = $state(false);
   let finding = $state(false);
   let start = $state('');
   let seconds = $state(30);
@@ -15,12 +24,16 @@
   let error = $state('');
   let made = $state<{ name: string } | null>(null);
 
-  const held = $derived(episodes.filter((e) => e.file_id).sort((a, b) => a.season - b.season || a.episode - b.episode));
+  // A channel's newest video first; a series' episodes in order.
+  const held = $derived(episodes.filter((e) => e.file_id).sort((a, b) => (a.season - b.season || a.episode - b.episode) * (channel ? -1 : 1)));
   // The episode someone stopped part-way through, as the likeliest one wanted.
   const stoppedIn = $derived(held.find((e) => watched[e.id] && !watched[e.id].done && (watched[e.id].position ?? 0) > 0));
-  let episodeId = $state(0);
   $effect(() => {
     if (!episodeId && held.length) episodeId = (stoppedIn ?? held[0]).id;
+  });
+  // Opened from an episode's row while finding what is said: the maker is what was asked for.
+  $effect(() => {
+    if (open) finding = false;
   });
   const stoppedAt = $derived(kind === 'movie' ? filmPosition : watched[episodeId] && !watched[episodeId].done ? (watched[episodeId].position ?? 0) : 0);
   // Everything said in the film or the episode chosen, to pick the clip from: tap the line it
@@ -57,7 +70,7 @@
     start = clock(Math.floor(a));
     seconds = Math.min(600, Math.max(1, Math.ceil(b - Math.floor(a) + 0.5)));
   }
-  const label = (e: Episode) => `S${String(e.season).padStart(2, '0')}E${String(e.episode).padStart(2, '0')}${e.title ? ` · ${e.title}` : ''}`;
+  const label = (e: Episode) => channel ? `${e.air_date ? `${fullDate(e.air_date)} · ` : ''}${e.title || 'Untitled'}` : `S${String(e.season).padStart(2, '0')}E${String(e.episode).padStart(2, '0')}${e.title ? ` · ${e.title}` : ''}`;
 
   async function make(e: Event) {
     e.preventDefault();
@@ -91,7 +104,7 @@
       <button type="button" class="btn small ghost" onclick={() => (open = false)}>Close</button>
     </div>
     {#if kind === 'series'}
-      <label class="field">Episode
+      <label class="field">{channel ? 'Video' : 'Episode'}
         <select class="input" bind:value={episodeId}>
           {#each held as e (e.id)}<option value={e.id}>{label(e)}</option>{/each}
         </select>

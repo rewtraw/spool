@@ -82,7 +82,7 @@ pub(super) struct Whole {
 
 /// Everything said in a film or an episode, to choose a clip from.
 pub(super) async fn dialogue_transcript(State(app): State<App>, Query(w): Query<Whole>) -> R<Value> {
-    Ok(Json(match app.dialogue.transcript(w.title_id, w.episode_id)? {
+    Ok(Json(match app.transcript(w.title_id, w.episode_id).await? {
         Some((file_id, lines)) => json!({"file_id": file_id, "lines": lines}),
         None => json!({"file_id": null, "lines": []}),
     }))
