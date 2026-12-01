@@ -50,9 +50,72 @@ pub struct Data {
     language: String,
 }
 
+/// The libraries a player is shown. A channel is a series to Spool, but its videos are kept
+/// apart from television, in a library of their own.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Shelf {
+    Movies,
+    Shows,
+    Channels,
+}
+
+impl Shelf {
+    pub const ALL: [Shelf; 3] = [Shelf::Movies, Shelf::Shows, Shelf::Channels];
+
+    pub fn of(t: &Title) -> Shelf {
+        match (t.kind, t.channel.is_some()) {
+            (Kind::Movie, _) => Shelf::Movies,
+            (Kind::Series, false) => Shelf::Shows,
+            (Kind::Series, true) => Shelf::Channels,
+        }
+    }
+
+    pub fn from_id(id: Id) -> Option<Shelf> {
+        match id {
+            Id::Movies => Some(Shelf::Movies),
+            Id::Shows => Some(Shelf::Shows),
+            Id::Channels => Some(Shelf::Channels),
+            _ => None,
+        }
+    }
+
+    pub fn id(self) -> Id {
+        match self {
+            Shelf::Movies => Id::Movies,
+            Shelf::Shows => Id::Shows,
+            Shelf::Channels => Id::Channels,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Shelf::Movies => "Movies",
+            Shelf::Shows => "Shows",
+            Shelf::Channels => "Channels",
+        }
+    }
+
+    /// Channels are shown as series are, each with its years as seasons.
+    pub fn collection_type(self) -> &'static str {
+        match self {
+            Shelf::Movies => "movies",
+            Shelf::Shows | Shelf::Channels => "tvshows",
+        }
+    }
+
+    /// What the picture made for it is kept as.
+    pub fn key(self) -> &'static str {
+        match self {
+            Shelf::Movies => "movie",
+            Shelf::Shows => "series",
+            Shelf::Channels => "channels",
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub enum Node<'a> {
-    View(Kind),
+    View(Shelf),
     Movie(&'a Title),
     Series(&'a Title),
     Season(&'a Title, u32),
@@ -215,8 +278,8 @@ impl Library {
 
     /// The titles whose posters stand for a whole view, Movies or Shows: the five most lately
     /// added that have one. With them, a tag that changes when the choice does.
-    pub fn view_posters(&self, kind: Kind) -> (Vec<i64>, String) {
-        let mut with: Vec<&Title> = self.titles.iter().filter(|t| t.kind == kind && t.poster_source().is_some()).collect();
+    pub fn view_posters(&self, shelf: Shelf) -> (Vec<i64>, String) {
+        let mut with: Vec<&Title> = self.on_shelf(shelf).filter(|t| t.poster_source().is_some()).collect();
         with.sort_by_key(|t| std::cmp::Reverse((t.added_at, t.id)));
         with.truncate(5);
         let said: String = with.iter().map(|t| format!("{}:{}|", t.id, t.poster_source().unwrap_or_default())).collect();
@@ -239,12 +302,52 @@ impl Library {
         self.files_of(e.title_id).iter().find(|f| Some(f.id) == e.file_id)
     }
 
-    fn movies(&self) -> impl Iterator<Item = Node<'_>> {
-        self.titles.iter().filter(|t| t.kind == Kind::Movie).map(Node::Movie)
+    fn on_shelf(&self, shelf: Shelf) -> impl Iterator<Item = &Title> {
+        self.titles.iter().filter(move |t| Shelf::of(t) == shelf)
     }
 
-    fn series(&self) -> impl Iterator<Item = Node<'_>> {
-        self.titles.iter().filter(|t| t.kind == Kind::Series).map(Node::Series)
+    /// The titles in the library a player names, or all of them when it names none.
+    fn under(&self, parent: Option<Id>) -> impl Iterator<Item = &Title> {
+        let shelf = parent.and_then(Shelf::from_id);
+        self.titles.iter().filter(move |t| shelf.is_none_or(|s| Shelf::of(t) == s))
+    }
+
+    /// The folders a library's titles are in, each once.
+    pub fn folders_of(&self, shelf: Shelf) -> Vec<String> {
+        let mut out: Vec<String> = vec![];
+        for t in self.on_shelf(shelf) {
+            if let Some(dir) = std::path::Path::new(&t.path).parent().map(|d| d.to_string_lossy().to_string()) {
+                if !out.contains(&dir) {
+                    out.push(dir);
+                }
+            }
+        }
+        out
+    }
+
+    /// The libraries there are: Channels only once a channel has been added.
+    pub fn shelves(&self) -> Vec<Shelf> {
+        Shelf::ALL.into_iter().filter(|s| *s != Shelf::Channels || self.on_shelf(*s).next().is_some()).collect()
+    }
+
+    /// What is in a library: its titles, and with `deep` every season and episode of them too.
+    fn shelf_nodes(&self, shelf: Shelf, deep: bool, sets: bool) -> Vec<Node<'_>> {
+        let mut all = vec![];
+        for t in self.on_shelf(shelf) {
+            if t.kind == Kind::Movie {
+                all.push(Node::Movie(t));
+                continue;
+            }
+            all.push(Node::Series(t));
+            if deep {
+                all.extend(self.seasons(t));
+                all.extend(self.season_episodes(t, None));
+            }
+        }
+        if shelf == Shelf::Movies && sets {
+            all.extend(self.sets.iter().map(Node::Set));
+        }
+        all
     }
 
     fn seasons<'a>(&'a self, t: &'a Title) -> Vec<Node<'a>> {
@@ -263,8 +366,7 @@ impl Library {
 
     pub fn node(&self, id: Id) -> Option<Node<'_>> {
         match id {
-            Id::Movies => Some(Node::View(Kind::Movie)),
-            Id::Shows => Some(Node::View(Kind::Series)),
+            Id::Movies | Id::Shows | Id::Channels => Shelf::from_id(id).map(Node::View),
             Id::Movie(i) => self.title(i).filter(|t| t.kind == Kind::Movie).map(Node::Movie),
             Id::Series(i) => self.title(i).filter(|t| t.kind == Kind::Series).map(Node::Series),
             Id::Season(i, n) => self.title(i).filter(|t| self.episodes_of(t.id).iter().any(|e| e.season == n)).map(|t| Node::Season(t, n)),
@@ -305,8 +407,7 @@ impl Library {
 
     pub fn id(&self, n: &Node) -> Id {
         match n {
-            Node::View(Kind::Movie) => Id::Movies,
-            Node::View(Kind::Series) => Id::Shows,
+            Node::View(s) => s.id(),
             Node::Movie(t) => Id::Movie(t.id),
             Node::Series(t) => Id::Series(t.id),
             Node::Season(t, s) => Id::Season(t.id, *s),
@@ -328,8 +429,7 @@ impl Library {
 
     fn name(n: &Node) -> String {
         match n {
-            Node::View(Kind::Movie) => "Movies".into(),
-            Node::View(Kind::Series) => "Shows".into(),
+            Node::View(s) => s.name().into(),
             Node::Movie(t) | Node::Series(t) => t.title.clone(),
             Node::Season(_, s) => season_name(*s),
             Node::Episode(_, e) if e.title.is_empty() => format!("Episode {}", e.episode),
@@ -490,16 +590,16 @@ impl Library {
             put!("Studios", json!(Self::studio(n).map(|s| json!({"Name": s, "Id": Id::Studio(Id::named(s)).to_string()})).into_iter().collect::<Vec<_>>()));
         }
         match n {
-            Node::View(kind) => {
+            Node::View(shelf) => {
                 put!("Type", json!("CollectionFolder"));
-                put!("CollectionType", json!(if *kind == Kind::Movie { "movies" } else { "tvshows" }));
+                put!("CollectionType", json!(shelf.collection_type()));
                 put!("IsFolder", json!(true));
                 put!("ParentId", json!(Id::Root.to_string()));
-                put!("ChildCount", json!(self.titles.iter().filter(|t| t.kind == *kind).count()));
+                put!("ChildCount", json!(self.on_shelf(*shelf).count()));
                 put!("DisplayPreferencesId", json!(id.to_string()));
                 put!("PlayAccess", json!("Full"));
                 // A picture made of the posters most lately added to it. See `view_posters`.
-                let picture = self.view_posters(*kind);
+                let picture = self.view_posters(*shelf);
                 put!("ImageTags", if picture.0.is_empty() { json!({}) } else { json!({"Primary": picture.1}) });
                 put!("PrimaryImageAspectRatio", json!(1.7778));
                 put!("BackdropImageTags", json!([]));
@@ -510,7 +610,7 @@ impl Library {
                 let movie = t.kind == Kind::Movie;
                 put!("Type", json!(if movie { "Movie" } else { "Series" }));
                 put!("IsFolder", json!(!movie));
-                put!("ParentId", json!(if movie { Id::Movies } else { Id::Shows }.to_string()));
+                put!("ParentId", json!(Shelf::of(t).id().to_string()));
                 put!("ImageTags", tag_of(&t.poster_source()).map(|p| json!({"Primary": p})).unwrap_or(json!({})));
                 put!("BackdropImageTags", json!(tag_of(&t.fanart_source()).into_iter().collect::<Vec<_>>()));
                 put!("LocalTrailerCount", json!(t.local.trailers().count()));
@@ -743,36 +843,9 @@ impl Library {
             ids.iter().filter_map(|i| Id::parse(i)).filter_map(|i| self.node(i)).collect()
         } else {
             match parent {
-                None | Some(Id::Root) if recursive => {
-                    let mut all: Vec<Node> = self.movies().collect();
-                    for t in self.titles.iter().filter(|t| t.kind == Kind::Series) {
-                        all.push(Node::Series(t));
-                        all.extend(self.seasons(t));
-                        all.extend(self.season_episodes(t, None));
-                    }
-                    if wants("boxset") {
-                        all.extend(self.sets.iter().map(Node::Set));
-                    }
-                    all
-                }
-                None | Some(Id::Root) => vec![Node::View(Kind::Movie), Node::View(Kind::Series)],
-                Some(Id::Movies) => {
-                    let mut all: Vec<Node> = self.movies().collect();
-                    if wants("boxset") {
-                        all.extend(self.sets.iter().map(Node::Set));
-                    }
-                    all
-                }
-                Some(Id::Shows) if recursive => {
-                    let mut all = vec![];
-                    for t in self.titles.iter().filter(|t| t.kind == Kind::Series) {
-                        all.push(Node::Series(t));
-                        all.extend(self.seasons(t));
-                        all.extend(self.season_episodes(t, None));
-                    }
-                    all
-                }
-                Some(Id::Shows) => self.series().collect(),
+                None | Some(Id::Root) if recursive => Shelf::ALL.into_iter().flat_map(|s| self.shelf_nodes(s, true, wants("boxset"))).collect(),
+                None | Some(Id::Root) => self.shelves().into_iter().map(Node::View).collect(),
+                Some(Id::Movies | Id::Shows | Id::Channels) => Shelf::from_id(parent.unwrap()).map(|s| self.shelf_nodes(s, recursive, wants("boxset"))).unwrap_or_default(),
                 Some(Id::Series(i)) => match self.title(i) {
                     Some(t) => {
                         natural = true;
@@ -798,7 +871,7 @@ impl Library {
         };
 
         // A recursive query with no type named means titles, not every season and episode.
-        if types.is_empty() && recursive && ids.is_empty() && matches!(parent, None | Some(Id::Root) | Some(Id::Shows)) {
+        if types.is_empty() && recursive && ids.is_empty() && matches!(parent, None | Some(Id::Root) | Some(Id::Shows | Id::Channels)) {
             nodes.retain(|n| matches!(n, Node::Movie(_) | Node::Series(_)));
         }
         if !types.is_empty() {
@@ -932,14 +1005,11 @@ impl Library {
     /// The newest arrivals: films as themselves, series by their latest episode.
     pub fn latest(&self, parent: Option<Id>, limit: usize) -> Vec<Node<'_>> {
         let mut nodes: Vec<Node> = vec![];
-        if !matches!(parent, Some(Id::Shows)) {
-            nodes.extend(self.movies());
-        }
-        if !matches!(parent, Some(Id::Movies)) {
-            for t in self.titles.iter().filter(|t| t.kind == Kind::Series) {
-                if let Some(e) = self.episodes_of(t.id).iter().max_by_key(|e| self.episode_file(e).map(|f| f.added_at).unwrap_or(0)) {
-                    nodes.push(Node::Episode(t, e));
-                }
+        for t in self.under(parent) {
+            if t.kind == Kind::Movie {
+                nodes.push(Node::Movie(t));
+            } else if let Some(e) = self.episodes_of(t.id).iter().max_by_key(|e| self.episode_file(e).map(|f| f.added_at).unwrap_or(0)) {
+                nodes.push(Node::Episode(t, e));
             }
         }
         nodes.sort_by_key(|n| std::cmp::Reverse(self.added(n)));
@@ -950,11 +1020,10 @@ impl Library {
     /// Films and episodes stopped part-way, the most recent first.
     pub fn resume(&self, parent: Option<Id>, limit: usize) -> Vec<Node<'_>> {
         let mut nodes: Vec<Node> = vec![];
-        if !matches!(parent, Some(Id::Shows)) {
-            nodes.extend(self.movies());
-        }
-        if !matches!(parent, Some(Id::Movies)) {
-            for t in self.titles.iter().filter(|t| t.kind == Kind::Series) {
+        for t in self.under(parent) {
+            if t.kind == Kind::Movie {
+                nodes.push(Node::Movie(t));
+            } else {
                 nodes.extend(self.season_episodes(t, None));
             }
         }
@@ -988,10 +1057,7 @@ impl Library {
     /// Genres or studios in use under a view, by name.
     pub fn names(&self, parent: Option<Id>, studios: bool) -> Vec<String> {
         let mut out: Vec<String> = vec![];
-        for t in &self.titles {
-            if matches!((parent, t.kind), (Some(Id::Movies), Kind::Series) | (Some(Id::Shows), Kind::Movie)) {
-                continue;
-            }
+        for t in self.under(parent) {
             let n = if t.kind == Kind::Movie { Node::Movie(t) } else { Node::Series(t) };
             let names: Vec<String> = if studios { Self::studio(&n).map(str::to_string).into_iter().collect() } else { t.genres.clone() };
             for name in names {

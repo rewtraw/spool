@@ -2,7 +2,7 @@
 //! subtitles, and recording what was watched.
 
 use super::ids::Id;
-use super::items::{Library, Node};
+use super::items::{Library, Node, Shelf};
 use crate::app::App;
 use crate::models::*;
 use crate::serve::send_file;
@@ -52,16 +52,12 @@ pub async fn stream(app: &App, id: &str, source: Option<&str>, headers: &HeaderM
 /// A poster, a backdrop, an episode's frame or someone's photograph.
 pub async fn image(app: &App, id: &str, kind: &str, versioned: bool, head: bool) -> Response {
     let id = Id::parse(id);
-    // Movies and Shows have no picture of their own; one is made from what is in them.
-    let view = match id {
-        Some(Id::Movies) => Some(Kind::Movie),
-        Some(Id::Shows) => Some(Kind::Series),
-        _ => None,
-    };
+    // A library has no picture of its own; one is made from what is in it.
+    let view = id.and_then(Shelf::from_id);
     let made = match view.filter(|_| kind.eq_ignore_ascii_case("primary")) {
         Some(of) => {
             let Some((titles, tag)) = Library::shared(app, 0, false).ok().map(|lib| lib.view_posters(of)).filter(|p| !p.0.is_empty()) else { return StatusCode::NOT_FOUND.into_response() };
-            app.art_view(of.as_str(), &titles, &tag).await
+            app.art_view(of.key(), &titles, &tag).await
         }
         None => {
             let found = id.and_then(|id| Library::shared(app, 0, false).ok().and_then(|lib| lib.image(id, kind)));

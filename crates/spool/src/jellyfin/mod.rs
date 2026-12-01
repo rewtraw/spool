@@ -17,7 +17,7 @@ use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use ids::Id;
-use items::{Fields, Library, Node};
+use items::{Fields, Library, Node, Shelf};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -304,7 +304,7 @@ impl Call {
     }
 
     fn views(&self, lib: &Library) -> Vec<Value> {
-        [Kind::Movie, Kind::Series].into_iter().map(|k| lib.json(&Node::View(k), &Fields::all())).collect()
+        lib.shelves().into_iter().map(|s| lib.json(&Node::View(s), &Fields::all())).collect()
     }
 
     fn nodes(&self, lib: &Library, nodes: &[Node], fields: &Fields) -> Vec<Value> {
@@ -410,18 +410,32 @@ impl Call {
             (false, ["spool", "asks", id]) if self.method == Method::DELETE => asking::withdraw(&self.app, &me, id),
 
             (true, ["userviews"] | ["users", _, "views"] | ["library", "mediafolders"]) => match self.library() {
-                Ok(lib) => page(self.views(&lib), 2, 0),
+                Ok(lib) => {
+                    let views = self.views(&lib);
+                    let n = views.len();
+                    page(views, n, 0)
+                }
                 Err(r) => r,
             },
-            (true, ["library", "virtualfolders"]) => {
-                let places = self.app.locations();
-                let roots = |kind: crate::models::Kind| places.iter().map(|l| l.root(kind).to_string()).filter(|r| !r.is_empty()).collect::<Vec<_>>();
-                Json(json!([
-                    {"Name": "Movies", "Locations": roots(crate::models::Kind::Movie), "CollectionType": "movies", "ItemId": Id::Movies.to_string(), "RefreshStatus": "Idle", "LibraryOptions": {}},
-                    {"Name": "Shows", "Locations": roots(crate::models::Kind::Series), "CollectionType": "tvshows", "ItemId": Id::Shows.to_string(), "RefreshStatus": "Idle", "LibraryOptions": {}},
-                ]))
-                .into_response()
-            }
+            (true, ["library", "virtualfolders"]) => match self.library() {
+                Ok(lib) => {
+                    let places = self.app.locations();
+                    let folders: Vec<Value> = lib
+                        .shelves()
+                        .into_iter()
+                        .map(|s| {
+                            // Channels are wherever the videos folder is; the rest at each location's own folder.
+                            let roots: Vec<String> = match s {
+                                Shelf::Channels => lib.folders_of(s),
+                                _ => places.iter().map(|l| l.root(if s == Shelf::Movies { Kind::Movie } else { Kind::Series }).to_string()).filter(|r| !r.is_empty()).collect(),
+                            };
+                            json!({"Name": s.name(), "Locations": roots, "CollectionType": s.collection_type(), "ItemId": s.id().to_string(), "RefreshStatus": "Idle", "LibraryOptions": {}})
+                        })
+                        .collect();
+                    Json(folders).into_response()
+                }
+                Err(r) => r,
+            },
             (true, ["items"] | ["users", _, "items"]) => match self.library() {
                 Ok(lib) => {
                     let (nodes, total) = lib.list(&self.q);
@@ -564,8 +578,8 @@ impl Call {
             (true, ["items", id, "ancestors"] | ["users", _, "items", id, "ancestors"]) => match (self.library(), Id::parse(id)) {
                 (Ok(lib), Some(id)) => {
                     let view = match lib.node(id) {
-                        Some(Node::Movie(_) | Node::Set(_)) => Some(Kind::Movie),
-                        Some(Node::Series(_) | Node::Season(..) | Node::Episode(..)) => Some(Kind::Series),
+                        Some(Node::Set(_)) => Some(Shelf::Movies),
+                        Some(Node::Movie(t) | Node::Series(t) | Node::Season(t, _) | Node::Episode(t, _)) => Some(Shelf::of(t)),
                         _ => None,
                     };
                     Json(view.map(|k| lib.json(&Node::View(k), &Fields::all())).into_iter().collect::<Vec<_>>()).into_response()
