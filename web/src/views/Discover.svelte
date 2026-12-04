@@ -196,9 +196,10 @@
     const t = await act(() => api.post<Title>('/titles', { kind: adding!.kind, tmdb_id: adding!.tmdb_id, tvmaze_id: adding!.tvmaze_id, profile_id: profileId, monitored, search: searchNow && monitored, location: choices.length > 1 ? placeId : undefined }), `Added ${adding.title}`);
     saving = false;
     if (t) {
+      // Stay on the results, to add more of them: this one now says it is in the library.
+      (adding as Found).library_id = t.id;
       adding = null;
       await loadTitles();
-      go(`title/${t.id}`);
     }
   }
 </script>
