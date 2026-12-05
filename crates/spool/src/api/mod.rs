@@ -337,6 +337,11 @@ async fn status(State(app): State<App>) -> R<Value> {
 }
 
 /// How the players' door stands, and what players have been asking for lately.
+/// The key other programs give Spool, such as a phone's shortcut: only for whoever runs it.
+async fn api_key(State(app): State<App>) -> Json<Value> {
+    Json(json!({ "key": app.settings.access().api_key }))
+}
+
 async fn players(State(app): State<App>) -> Json<Value> {
     let g = app.settings.general();
     Json(json!({
@@ -518,6 +523,7 @@ fn api_routes() -> Router<App> {
         .route("/api/plex/track", post(plex_track))
         .route("/api/art/{id}/{kind}", get(art))
         .route("/api/players", get(players))
+        .route("/api/key", get(api_key))
         .route("/api/changes", get(changes))
         .route("/api/collections", get(collections).post(collection_new))
         .route("/api/collections/add", post(collection_add))

@@ -4,6 +4,7 @@
   import { api } from '../../lib/api';
   import { act, app, toast } from '../../lib/state.svelte';
   import { ago, duration } from '../../lib/format';
+  import { copy } from '../../lib/save';
 
   import { conf, loadSettings, saveSettings } from '../../lib/settings.svelte';
   const general = $derived(conf.g);
@@ -30,6 +31,16 @@
     const timer = setInterval(loadPeople, 5000);
     return () => clearInterval(timer);
   });
+
+  // The key a phone's shortcut gives Spool, at hand before Copy is pressed: a phone copies
+  // only in the moment of the press.
+  let key = $state('');
+  let showKey = $state(false);
+  api.get<{ key: string }>('/key').then((r) => (key = r.key)).catch(() => {});
+  function copyKey() {
+    if (key && copy(key)) toast('The key is copied. Paste it into the shortcut’s X-Api-Key header.');
+    else toast('It could not be copied: show it and copy it by hand.', 'error');
+  }
 
   async function saveDoor() {
     await saveSettings({ players_enabled: general.players_enabled });
@@ -107,6 +118,18 @@
   </form>
 
   <div class="stack form">
+    <fieldset class="card">
+      <legend>Phone shortcut</legend>
+      <p class="muted">A shortcut on an iPhone or iPad sends Spool whatever is shared to it: a video on X or YouTube, a channel, an account. Spool fetches it and files it under its channel. Copy the key, then add the shortcut: it asks for the key once, and for this address, <code>{location.origin}</code>. After that, <b>Grab with Spool</b> is in the share sheet.</p>
+      <p class="faint small">The key lets whatever holds it run Spool: keep it in the shortcut and nowhere else. The phone has to reach this address, as over Tailscale.</p>
+      <div class="row wrap">
+        <button class="btn primary" type="button" onclick={copyKey}>Copy key</button>
+        <a class="btn" href="/grab-with-spool.shortcut" download="Grab with Spool.shortcut">Add the shortcut</a>
+        <button class="btn ghost" type="button" onclick={() => (showKey = !showKey)}>{showKey ? 'Hide' : 'Show'} key</button>
+        {#if showKey && key}<code class="mono small key">{key}</code>{/if}
+      </div>
+    </fieldset>
+
     <fieldset class="card">
       <legend>People</legend>
       <p class="muted">Everyone has an account of their own: a name and a password to sign in with, here in a browser and in a player alike. What each has watched, where they stopped and what comes next are theirs, and nobody else's change when they watch something. Someone who runs Spool can change everything here; anyone else can browse the library, mark what they have watched and ask for more.</p>
@@ -207,3 +230,10 @@
     </fieldset>
   </div>
 {/if}
+
+<style>
+  .key {
+    overflow-wrap: anywhere;
+    user-select: all;
+  }
+</style>
