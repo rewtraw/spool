@@ -673,7 +673,7 @@ impl App {
         let progress = |p: ytdlp::Progress| {
             self.videos.progress.lock().insert(id, p);
         };
-        ytdlp::fetch(&tool, &self.cookies(), &v.url, v.item, &dir, &languages, progress, stop).await?;
+        ytdlp::fetch(&tool, &self.cookies(), &v.url, &v.video_id, v.item, &dir, &languages, progress, stop).await?;
         // Removed while it came: it is not filed.
         if self.video(v.id)?.is_none() {
             bail!("removed");

@@ -240,11 +240,27 @@ fn progress_line(line: &str) -> Option<(u64, u64, u64, Option<u64>)> {
     Some((done, total, num(3).unwrap_or(0), num(4)))
 }
 
+/// An X post's own link, from a link to one of its videos or pictures
+/// (`x.com/someone/status/123/video/1`): `None` for any other link.
+fn x_post(url: &str) -> Option<String> {
+    let u = reqwest::Url::parse(url).ok()?;
+    let host = u.host_str()?.trim_start_matches("www.").trim_start_matches("mobile.");
+    if !matches!(host, "x.com" | "twitter.com") {
+        return None;
+    }
+    let parts: Vec<&str> = u.path_segments()?.collect();
+    match parts.as_slice() {
+        [who, "status", id, "video" | "photo", n] if n.parse::<u32>().is_ok() => Some(format!("https://{host}/{who}/status/{id}")),
+        _ => None,
+    }
+}
+
 /// Fetch one video into `dir` as `video.<ext>`, with its captions in `languages` as written
 /// (`video.<lang>.vtt`), its picture (`video.jpg`) and what yt-dlp knows of it
-/// (`video.info.json`). `progress` is told how it goes; `stop` ends it early.
+/// (`video.info.json`). `id` is the video's id on its site. `progress` is told how it goes;
+/// `stop` ends it early.
 #[allow(clippy::too_many_arguments)]
-pub async fn fetch(tool: &Path, cookies: &str, url: &str, item: Option<u32>, dir: &Path, languages: &[String], progress: impl Fn(Progress), stop: &tokio::sync::Notify) -> Result<()> {
+pub async fn fetch(tool: &Path, cookies: &str, url: &str, id: &str, item: Option<u32>, dir: &Path, languages: &[String], progress: impl Fn(Progress), stop: &tokio::sync::Notify) -> Result<()> {
     std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     let mut args = base(cookies);
     args.retain(|a| a != "--no-progress");
@@ -253,10 +269,18 @@ pub async fn fetch(tool: &Path, cookies: &str, url: &str, item: Option<u32>, dir
     // keep is chosen once they are here. Not the site's translations ("en-de", from German),
     // of which YouTube offers dozens and turns away a reader who asks for them all.
     let langs: Vec<String> = languages.iter().flat_map(|l| [l.clone(), format!("{l}-orig"), format!("{l}-[A-Z][A-Za-z]+")]).chain(["-live_chat".to_string()]).collect();
-    match item {
-        Some(n) => args.extend(["--yes-playlist".into(), "--playlist-items".into(), n.to_string()]),
-        None => args.push("--no-playlist".into()),
+    let post = x_post(url);
+    match (item, &post) {
+        (Some(n), _) => args.extend(["--yes-playlist".into(), "--playlist-items".into(), n.to_string()]),
+        // The whole post, keeping only this one: yt-dlp takes an X post's "/video/2" only for a
+        // video, and turns away its GIFs, which are videos too.
+        (None, Some(_)) if !id.is_empty() => args.extend(["--yes-playlist".into(), "--match-filters".into(), format!("id={id}")]),
+        _ => args.push("--no-playlist".into()),
     }
+    let url = match &post {
+        Some(p) if !id.is_empty() => p.as_str(),
+        _ => url,
+    };
     args.extend([
         // Captions that cannot be had do not stop the video: whether it came is seen below.
         "--ignore-errors".into(),
@@ -337,6 +361,14 @@ pub async fn fetch(tool: &Path, cookies: &str, url: &str, item: Option<u32>, dir
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_x_posts_own_link() {
+        assert_eq!(super::x_post("https://x.com/yudho_xyz/status/2129187010401501492/video/1?a=b&s=46").as_deref(), Some("https://x.com/yudho_xyz/status/2129187010401501492"));
+        assert_eq!(super::x_post("https://twitter.com/a/status/1/photo/2").as_deref(), Some("https://twitter.com/a/status/1"));
+        assert_eq!(super::x_post("https://x.com/a/status/1"), None);
+        assert_eq!(super::x_post("https://www.youtube.com/watch?v=x"), None);
+    }
+
     use super::*;
 
     #[test]
