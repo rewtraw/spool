@@ -240,6 +240,13 @@ fn progress_line(line: &str) -> Option<(u64, u64, u64, Option<u64>)> {
     Some((done, total, num(3).unwrap_or(0), num(4)))
 }
 
+/// Whether a link is to one X post, which may hold many videos, rather than to an account.
+pub fn one_post(url: &str) -> bool {
+    let Ok(u) = reqwest::Url::parse(url) else { return false };
+    let host = u.host_str().unwrap_or("").trim_start_matches("www.").trim_start_matches("mobile.");
+    matches!(host, "x.com" | "twitter.com") && u.path_segments().is_some_and(|p| p.collect::<Vec<_>>().get(1) == Some(&"status"))
+}
+
 /// An X post's own link, from a link to one of its videos or pictures
 /// (`x.com/someone/status/123/video/1`): `None` for any other link.
 fn x_post(url: &str) -> Option<String> {
@@ -367,6 +374,9 @@ mod tests {
         assert_eq!(super::x_post("https://twitter.com/a/status/1/photo/2").as_deref(), Some("https://twitter.com/a/status/1"));
         assert_eq!(super::x_post("https://x.com/a/status/1"), None);
         assert_eq!(super::x_post("https://www.youtube.com/watch?v=x"), None);
+        assert!(super::one_post("https://x.com/a/status/1?s=46"));
+        assert!(!super::one_post("https://x.com/a"));
+        assert!(!super::one_post("https://www.youtube.com/@a"));
     }
 
     use super::*;

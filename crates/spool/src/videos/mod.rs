@@ -362,6 +362,8 @@ impl App {
             bail!("there is no videos folder to file them in. Add one to a location in Settings → Library.");
         }
         let tool = self.tool()?;
+        // One post's videos are all wanted, however many it holds: only a channel's are chosen among.
+        let take = if ytdlp::one_post(url) { Take::All } else { take };
         let most = match take {
             Take::All => ALL,
             _ => LOOK_AT,
