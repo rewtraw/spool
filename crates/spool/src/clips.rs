@@ -88,8 +88,9 @@ pub struct Wanted {
     /// How long it runs, in seconds or as written; thirty seconds when not said.
     pub seconds: Option<serde_json::Value>,
     pub name: Option<String>,
-    /// "auto" (the default: when what is heard is not in the household's language, and the
-    /// lines always shown otherwise), "none", "on", or a language.
+    /// "on" (the default when there are any: the household's language drawn in), "auto" (when
+    /// what is heard is not in the household's language, and the lines always shown otherwise),
+    /// "none", or a language.
     pub subtitles: Option<String>,
 }
 
@@ -509,7 +510,12 @@ impl App {
             bail!("it runs {}, so there is nothing at {}", clock(runs), clock(start));
         }
         let seconds = if runs > 0.0 { seconds.min(runs - start) } else { seconds };
-        let subtitles = w.subtitles.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("auto").to_lowercase();
+        // Not said: drawn in whenever there are subtitles to draw, as when it was asked for.
+        let subtitles = match w.subtitles.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(s) => s.to_lowercase(),
+            None if self.clip_subtitles(&title, &file, &info, "on").await.is_some() => "on".to_string(),
+            None => "auto".to_string(),
+        };
         if !matches!(subtitles.as_str(), "auto" | "none" | "off") && self.clip_subtitles(&title, &file, &info, &subtitles).await.is_none() {
             let language = if subtitles == "on" { self.settings.general().language } else { subtitles.clone() };
             bail!("it has no {language} subtitles to draw in");
