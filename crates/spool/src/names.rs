@@ -78,10 +78,7 @@ const RELEASE_WORDS: &[&str] = &["web", "webdl", "webrip", "bluray", "bdrip", "b
 /// it gives any: the episode's title, as the release has it.
 fn after_number(name: &str) -> Option<Vec<String>> {
     let words: Vec<String> = name.split(['.', ' ', '_', '-', '/']).filter(|w| !w.is_empty()).map(plain).collect();
-    let at = words.iter().position(|w| {
-        let w = w.as_bytes();
-        w.len() >= 4 && w[0] == b's' && w.iter().skip(1).take_while(|c| c.is_ascii_digit()).count() > 0 && w.contains(&b'e')
-    })?;
+    let at = words.iter().position(|w| numbered(w))?;
     // What follows the number at once is the release's own words, not a title.
     let ours = |w: &String| RELEASE_WORDS.contains(&w.as_str()) || w.ends_with('p') && w.len() > 1 && w[..w.len() - 1].chars().all(|c| c.is_ascii_digit());
     let after = &words[at + 1..];
@@ -89,6 +86,16 @@ fn after_number(name: &str) -> Option<Vec<String>> {
     // the release's own words after it, for a caller to read as far as it needs.
     (!after.first().is_none_or(ours)).then(|| after.to_vec())
 }
+
+/// Whether a word of a name is its season and episode number: "s01e02".
+fn numbered(w: &str) -> bool {
+    let w = w.as_bytes();
+    w.len() >= 4 && w[0] == b's' && w.iter().skip(1).take_while(|c| c.is_ascii_digit()).count() > 0 && w.contains(&b'e')
+}
+
+/// Words too common to say two titles are one: "The Greatest Robot in the World" and "The
+/// Submarine Kingdom" share only "the".
+const SMALL_WORDS: &[&str] = &["the", "and", "for", "with", "from", "into", "part", "its", "are", "was", "his", "her", "our", "you", "who"];
 
 /// Of the words after a release name's number, the ones before its own words begin.
 fn title_words(after: &[String]) -> Vec<String> {
@@ -108,7 +115,7 @@ pub fn says_episode(name: &str, episode: &crate::models::Episode) -> Option<bool
     }
     let theirs: Vec<String> = episode.title.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(plain).collect();
     let joined: String = said.concat();
-    let shares = said.iter().any(|w| w.len() >= 3 && theirs.contains(w));
+    let shares = said.iter().any(|w| w.len() >= 3 && !SMALL_WORDS.contains(&w.as_str()) && theirs.contains(w));
     Some(joined.starts_with(&title) || shares)
 }
 
@@ -157,6 +164,66 @@ pub fn retitled<'a>(name: &str, season: u32, number: u32, episodes: &'a [crate::
         return only(&exactly);
     }
     only(&ends)
+}
+
+/// A release set's name: the show's name before the episode's number and the release's own
+/// words after the episode's title, which every episode of one set shares ("astro boy|1080p
+/// bluray 10bit eac3 2 0 x265 ivy"). None for a name with no number or no words of its own.
+pub fn set_of(name: &str) -> Option<String> {
+    let words: Vec<String> = name.split(['.', ' ', '_', '-', '/']).filter(|w| !w.is_empty()).map(plain).collect();
+    let at = words.iter().position(|w| numbered(w))?;
+    // Its own words begin with a word releases use or a picture size ("1080p"); a number in a
+    // title ("R-45", "Carolina 3") is the title's.
+    let ours = |w: &String| RELEASE_WORDS.contains(&w.as_str()) || w.len() > 1 && w.ends_with('p') && w[..w.len() - 1].chars().all(|c| c.is_ascii_digit());
+    let mut tail: Vec<&str> = words[at + 1..].iter().skip_while(|w| !ours(w)).map(String::as_str).collect();
+    if tail.last().is_some_and(|w| ["mkv", "mp4", "avi", "m4v"].contains(w)) {
+        tail.pop();
+    }
+    (!tail.is_empty()).then(|| format!("{}|{}", words[..at].join(" "), tail.join(" ")))
+}
+
+/// Release sets numbered in a season other than the one their episodes are in: for each, the
+/// season its names give and the season it is. TVDB may hold a remake as a later season of
+/// the first show, while the remake's own releases call themselves season 1: "S01E02" of the
+/// 1980 Astro Boy is its S02E02. A set is taken to be numbered in another season when at
+/// least two of its episodes are found by their titles at their own number in that season,
+/// and more than say by their titles that they are the episode their number gives.
+pub fn set_seasons<'a>(names: impl Iterator<Item = &'a str>, episodes: &[crate::models::Episode]) -> HashMap<String, (u32, u32)> {
+    let mut votes: HashMap<String, (u32, HashMap<u32, usize>)> = HashMap::new();
+    for name in names {
+        let (Some(set), Some(p)) = (set_of(name), episode(name)) else { continue };
+        let [n] = p.episode_numbers[..] else { continue };
+        let own = p.season_number();
+        let found = match retitled(name, own, n, episodes) {
+            Some(e) if e.episode == n && e.season != own => Some(e.season),
+            Some(_) => None,
+            None => episodes.iter().find(|e| e.season == own && e.episode == n).filter(|e| says_episode(name, e) == Some(true)).map(|_| own),
+        };
+        if let Some(season) = found {
+            let entry = votes.entry(set).or_insert_with(|| (own, HashMap::new()));
+            if entry.0 == own {
+                *entry.1.entry(season).or_default() += 1;
+            }
+        }
+    }
+    votes
+        .into_iter()
+        .filter_map(|(set, (own, v))| {
+            let theirs = v.get(&own).copied().unwrap_or(0);
+            let (&to, &n) = v.iter().filter(|(s, _)| **s != own).max_by_key(|(_, n)| **n)?;
+            (n >= 2 && n > theirs).then_some((set, (own, to)))
+        })
+        .collect()
+}
+
+/// The episode a release is when its set is numbered in another season (`set_seasons`): the
+/// same number in that season, unless its title says it is the episode its own number gives.
+pub fn by_set<'a>(name: &str, season: u32, number: u32, sets: &HashMap<String, (u32, u32)>, episodes: &'a [crate::models::Episode]) -> Option<&'a crate::models::Episode> {
+    let &(from, to) = sets.get(&set_of(name)?)?;
+    if from != season || episodes.iter().any(|e| e.season == season && e.episode == number && says_episode(name, e) == Some(true)) {
+        return None;
+    }
+    episodes.iter().find(|e| e.season == to && e.episode == number)
 }
 
 #[cfg(test)]
@@ -212,6 +279,30 @@ mod tests {
         let web = [ep(1, 12, "Trick or Treat"), ep(1, 3, "Web"), ep(1, 4, "1080p Dreams")];
         assert_eq!(retitled("Show.S01E12.WEB-DL.1080p-GRP", 1, 12, &web).map(|e| e.episode), None, "the release's own words are not a title");
         assert_eq!(retitled("Show.S01E12.1080p.Dreams.WEB-GRP", 1, 12, &web).map(|e| e.episode), None);
+    }
+
+    #[test]
+    fn a_set_numbered_in_another_season_is_filed_in_it() {
+        let ep = |s: u32, n: u32, title: &str| -> crate::models::Episode { serde_json::from_value(serde_json::json!({"title_id": 1, "season": s, "episode": n, "title": title})).unwrap() };
+        let eps = [
+            ep(1, 2, "Expedition to Mars"), ep(1, 3, "Guernica"), ep(1, 5, "Cross Island"), ep(1, 24, "The Submarine Kingdom"), ep(1, 38, "Atom Bomb"),
+            ep(2, 2, "Astro Boy vs. Atlas"), ep(2, 3, "The Robot Circus"), ep(2, 5, "Astro Boy vs. Atlas II: The Resurrection"), ep(2, 24, "The Biggest Robot on Earth (Part One)"), ep(2, 38, "Anti-Proton"),
+        ];
+        let set = |n: u32, title: &str| format!("Astro.Boy.S01E{n:02}.{title}.1080p.BluRay.10bit.EAC3.2.0.x265-iVy");
+        let names = [set(2, "Astro.Boy.vs.Atlas"), set(3, "Robot.Circus") + ".mkv", set(5, "Atlas.Lives.Again"), set(24, "The.Greatest.Robot.in.the.World.[Part.1]")];
+        assert_eq!(set_of(&names[0]), set_of(&names[1]), "one set, with or without .mkv");
+        assert_eq!(set_of("Astro.Boy.S01E46.Outer.Spaceport.R-45.1080p.BluRay.10bit.EAC3.2.0.x265-iVy"), set_of(&names[0]), "a number in a title is the title's");
+        let sets = set_seasons(names.iter().map(String::as_str), &eps);
+        assert_eq!(sets.values().next(), Some(&(1, 2)));
+        let at = |name: &str| by_set(name, 1, episode(name).unwrap().episode_numbers[0], &sets, &eps).map(|e| (e.season, e.episode));
+        assert_eq!(at(&names[2]), Some((2, 5)), "a title of its own translation follows its set");
+        assert_eq!(at(&names[3]), Some((2, 24)), "sharing only \"the\" with the numbered episode says nothing");
+        assert_eq!(at(&set(38, "The.Anti-Proton.Gun")), Some((2, 38)));
+        assert_eq!(at("Astro.Boy.S01E38.1080p.BluRay.10bit.EAC3.2.0.x265-iVy"), Some((2, 38)), "no title at all");
+        assert_eq!(at("Astro.Boy.S01E38.Atom.Bomb.1080p.AMZN.WEB-DL.DDP2.0.x264-AndreMor"), None, "another set");
+        assert_eq!(at(&set(38, "Atom.Bomb")), None, "a title that says it is the numbered episode");
+        // One title found elsewhere is not enough to move a set.
+        assert!(set_seasons(names[..1].iter().map(String::as_str), &eps).is_empty());
     }
 
     #[test]

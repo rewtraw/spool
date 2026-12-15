@@ -575,8 +575,9 @@ impl App {
     }
 
     /// Put right episode files filed by a release's own numbering when the release named its
-    /// episode by title, "Show.S01E12.Double.Dare": each is made the file of the episode of that
-    /// title and renamed for it, with the subtitles beside it. A file is only moved onto an
+    /// episode by title, "Show.S01E12.Double.Dare", or belongs to a set numbered in another season
+    /// (`names::set_seasons`): each is made the file of the episode it is and renamed for it, with
+    /// the subtitles beside it. A file is only moved onto an
     /// episode that has no file or whose file is moving away too, and each is first stepped
     /// aside, so files that trade places do not meet. Nothing is moved onto a name already
     /// there, nor through a link out of the title's folder. Each move is written down as it is
@@ -595,12 +596,13 @@ impl App {
         let all = self.db.files(title.id)?;
         // A file with a compact version made from it is left, so the two keep one name.
         let files: Vec<MediaFile> = all.iter().filter(|f| f.base.is_none() && f.compact_of.is_none() && !f.extra && !all.iter().any(|c| c.compact_of == Some(f.id))).cloned().collect();
+        let sets = crate::names::set_seasons(all.iter().filter_map(|f| f.scene_name.as_deref()), &episodes);
         let mut moves: Vec<(MediaFile, Episode)> = vec![];
         for f in &files {
             let Some(scene) = f.scene_name.as_deref() else { continue };
             let Some(p) = crate::names::episode(scene) else { continue };
             let [n] = p.episode_numbers[..] else { continue };
-            let Some(named) = crate::names::retitled(scene, p.season_number(), n, &episodes) else { continue };
+            let Some(named) = crate::names::retitled(scene, p.season_number(), n, &episodes).or_else(|| crate::names::by_set(scene, p.season_number(), n, &sets, &episodes)) else { continue };
             let held: Vec<i64> = episodes.iter().filter(|e| e.file_id == Some(f.id)).map(|e| e.id).collect();
             // A file found to hold two episodes was filed by more than its name.
             if held.len() > 1 {

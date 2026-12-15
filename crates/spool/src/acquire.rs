@@ -270,7 +270,7 @@ fn series_release<'a>(tc: &'a TitleContext, release: &Release) -> Option<Named<'
             };
             // Numbered in an order of its own, and the episode's title given after the number.
             if let [n] = p.episode_numbers[..] {
-                if let Some(e) = crate::names::retitled(&release.title, season, n, &tc.episodes) {
+                if let Some(e) = crate::names::retitled(&release.title, season, n, &tc.episodes).or_else(|| crate::names::by_set(&release.title, season, n, &tc.sets, &tc.episodes)) {
                     covered = vec![e];
                     covers = format!("S{:02}E{:02}", e.season, e.episode);
                 }
@@ -415,6 +415,9 @@ pub struct TitleContext {
     pub budgets: HashMap<i64, IndexerBudget>,
     /// Why nothing may be downloaded for this title now: its location is only read, or away.
     pub locked: Option<String>,
+    /// Release sets numbered in another season than their episodes are in, found from the
+    /// files on disk: see `names::set_seasons`.
+    pub sets: HashMap<String, (u32, u32)>,
     /// For anime: the names its later seasons go by, each a work of its own to the people
     /// who post it, and where in the series each begins.
     pub seasons: Vec<SeasonName>,
@@ -519,9 +522,12 @@ impl App {
             .or_else(|| profiles.iter().find(|p| p.kind == title.kind.profile_kind()))
             .cloned()
             .unwrap_or_else(|| QualityProfile::default_hd(title.kind.profile_kind()));
+        let episodes = if title.kind == Kind::Series { self.db.episodes(title.id)? } else { vec![] };
+        let files = self.db.files(title.id)?;
         Ok(TitleContext {
-            episodes: if title.kind == Kind::Series { self.db.episodes(title.id)? } else { vec![] },
-            files: self.db.files(title.id)?,
+            sets: crate::names::set_seasons(files.iter().filter_map(|f| f.scene_name.as_deref()), &episodes),
+            episodes,
+            files,
             active: self.db.title_acquisitions(title.id)?.into_iter().filter(|a| a.state.is_active()).collect(),
             blocklist: self.db.blocklisted(title.id)?,
             namesake: self.db.blocklist_says(title.id, ANOTHER_SHOW)?,

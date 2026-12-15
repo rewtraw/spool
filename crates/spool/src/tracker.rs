@@ -288,6 +288,26 @@ impl App {
         self.emit(Event::Attention);
         Ok(())
     }
+
+    /// Take away downloads whose acquisition was cancelled but which are still there: a helper
+    /// that could not be reached when it was cancelled kept it, and may have finished it since.
+    /// What it finished is cleared away with it.
+    pub async fn clear_cancelled(&self) {
+        for job in self.jobs() {
+            let Ok(Some(acq)) = self.db.acquisition_by_job(&job.id) else { continue };
+            if acq.state != AcqState::Cancelled {
+                continue;
+            }
+            if let Err(e) = self.job_remove(&job.id, true) {
+                tracing::debug!(job = %job.id, error = %format!("{e:#}"), "a cancelled download could not be taken away yet");
+                continue;
+            }
+            if let Some(out) = job.output_path.as_deref() {
+                self.remove_download_folder(Some(&job.id), out).await;
+            }
+            tracing::info!(release = %job.name, "took away a download that had been cancelled");
+        }
+    }
 }
 
 fn lower_first(s: &str) -> String {

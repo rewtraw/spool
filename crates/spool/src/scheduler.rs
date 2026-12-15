@@ -247,6 +247,7 @@ impl App {
                 if app.volume_ok() {
                     app.watch_space();
                 }
+                app.clear_cancelled().await;
                 if let Err(e) = app.reconcile_all().await {
                     tracing::warn!(error = %e, "reconcile sweep failed");
                 }
