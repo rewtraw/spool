@@ -653,7 +653,7 @@ impl App {
                 v.state = State::Failed;
                 v.error = format!("{e:#}");
                 tracing::warn!(video = %v.url, error = %v.error, "a video could not be fetched");
-                let _ = self.db.add_history(v.title_id, "video_failed", serde_json::json!({"video": if v.title.is_empty() { &v.url } else { &v.title }, "error": v.error}));
+                let _ = self.db.add_history(v.title_id, "video_failed", serde_json::json!({"video": if v.title.is_empty() { &v.url } else { &v.title }, "channel": v.channel, "url": v.url, "error": v.error}));
             }
         }
         let _ = self.save_video(&mut v);
@@ -892,6 +892,12 @@ impl App {
                         // Followed by hand from its title: what was there then is not fetched.
                         if first_look {
                             skip.push(e.id.clone());
+                            continue;
+                        }
+                        // One that failed is not asked for again by following: what failed once
+                        // (members only, removed, private) fails every hour. Retry or a link sent
+                        // again asks for it.
+                        if self.video_by_key(&format!("{}:{}", c.site, e.id))?.is_some_and(|v| v.state == State::Failed) {
                             continue;
                         }
                         let (link, item) = entry_link(&c.site, &c.url, e);

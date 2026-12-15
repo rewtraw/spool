@@ -183,7 +183,8 @@
 {#snippet about(h: any)}
   {#if h.title_id}<a href="#/title/{h.title_id}"><b>{h.title ?? 'Removed title'}</b></a>
   {:else if h.data?.want_id}<a href="#/wanted/{h.data.want_id}"><b>{h.data.album}</b></a> <span class="muted">{h.data.artist}</span>
-  {:else if h.data?.book_id}<a href="#/book/{h.data.book_id}"><b>{h.data.book}</b></a> <span class="muted">{(h.data.authors ?? []).join(', ')}</span>{/if}
+  {:else if h.data?.book_id}<a href="#/book/{h.data.book_id}"><b>{h.data.book}</b></a> <span class="muted">{(h.data.authors ?? []).join(', ')}</span>
+  {:else if h.data?.video}<b>{h.data.video}</b>{#if h.data.channel} <span class="muted">{h.data.channel}</span>{/if}{/if}
 {/snippet}
 
 <header class="head">
@@ -396,7 +397,7 @@
               {@const h = f.work}
               <tr>
                 <td style="white-space:nowrap"><span class="chip {h.tone}">{h.label}</span></td>
-                <td>{@render about(h)}{#if outcome(h)}<div class="muted small">{outcome(h)}</div>{/if}{#if h.data.reason}<div class="err">{h.data.reason}</div>{/if}</td>
+                <td>{@render about(h)}{#if outcome(h)}<div class="muted small">{outcome(h)}</div>{/if}{#if h.data.reason ?? h.data.error}<div class="err">{h.data.reason ?? h.data.error}</div>{/if}</td>
                 <td class="muted" style="white-space:nowrap">{ago(h.ts)}</td>
               </tr>
             {/if}
@@ -418,7 +419,7 @@
                 {#if h.data.covers}<span class="muted"> {h.data.covers}</span>{/if}
                 <div class="mono faint break">{h.data.release ?? h.data.path ?? h.data.to ?? ''}</div>
                 {#if outcome(h)}<div class="muted small">{outcome(h)}</div>{/if}
-                {#if h.data.reason}<div class="muted small">{h.data.reason}</div>{/if}
+                {#if h.data.reason ?? h.data.error}<div class="muted small">{h.data.reason ?? h.data.error}</div>{/if}
               </td>
               <td class="muted" style="white-space:nowrap">{ago(h.ts)}</td>
             </tr>
