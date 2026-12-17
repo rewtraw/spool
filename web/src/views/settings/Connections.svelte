@@ -11,7 +11,7 @@
 
   // What is typed into the secrets, until saved. A secret left blank is kept; one cleared is
   // sent as null.
-  const SECRETS = ['tmdb_api_key', 'plex_token', 'opensubtitles_api_key', 'opensubtitles_password', 'books.annas_key', 'books.florilegium_token', 'soulseek.password'];
+  const SECRETS = ['tmdb_api_key', 'plex_token', 'opensubtitles_api_key', 'opensubtitles_password', 'books.annas_key', 'books.florilegium_token', 'books.zlib_password', 'soulseek.password'];
   let typed = $state<Record<string, string>>(Object.fromEntries(SECRETS.map((k) => [k, ''])));
   let cleared = $state<Record<string, boolean>>(Object.fromEntries(SECRETS.map((k) => [k, false])));
   const secret = (k: string) => (cleared[k] ? null : typed[k] || undefined);
@@ -34,7 +34,7 @@
   }
   async function saveBooks() {
     const b = conf.g.books;
-    if (await saveSettings({ books: { languages: b.languages, florilegium_url: b.florilegium_url, annas_key: secret('books.annas_key'), florilegium_token: secret('books.florilegium_token') } })) forget(['books.annas_key', 'books.florilegium_token']);
+    if (await saveSettings({ books: { languages: b.languages, florilegium_url: b.florilegium_url, zlib_email: b.zlib_email.trim(), annas_key: secret('books.annas_key'), florilegium_token: secret('books.florilegium_token'), zlib_password: secret('books.zlib_password') } })) forget(['books.annas_key', 'books.florilegium_token', 'books.zlib_password']);
   }
   async function saveSoulseek() {
     const s = conf.g.soulseek;
@@ -128,6 +128,10 @@
       <fieldset class="card">
         <legend>Books</legend>
         <Secret label="Anna's Archive key" set={set('books.annas_key')} bind:value={typed['books.annas_key']} bind:cleared={cleared['books.annas_key']} hint="From your account page on Anna's Archive, once you are a member." />
+        <div class="cols">
+          <label class="field">Z-Library email<input class="input" bind:value={g.books.zlib_email} autocomplete="off" /><span class="hint">Tried for a book that can't be had any other way, a few a day.</span></label>
+          <Secret label="Its password" set={set('books.zlib_password')} bind:value={typed['books.zlib_password']} bind:cleared={cleared['books.zlib_password']} />
+        </div>
         <label class="field narrow">Languages<input class="input" bind:value={g.books.languages} placeholder="en" autocomplete="off" /><span class="hint">Language codes: <code>en</code>, or <code>en, el, grc, la</code> (three letters where a language has no two-letter code, as Ancient Greek, <code>grc</code>, has not). The book index keeps books in these alone, from its next build.</span></label>
         <div class="cols">
           <label class="field">Florilegium<input class="input mono" bind:value={g.books.florilegium_url} placeholder="http://melchior:8790" autocomplete="off" /><span class="hint">Books go onto its shelf and into its library. Without it they are kept in Spool.</span></label>

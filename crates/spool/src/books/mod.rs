@@ -1,6 +1,8 @@
 //! Books. A book is found in Open Library's catalogue and added by its work; Spool looks
 //! for an EPUB of it in the index of Anna's Archive it keeps (see [`index`] and [`dump`]),
-//! downloads it with a member's key, checks it is the book and can be read, keeps a copy,
+//! downloads it with a member's key (or, failing that, from where the archive says the file
+//! also is, or from Z-Library: see [`fallback`] and [`zlib`]), checks it is the book and can
+//! be read, keeps a copy,
 //! and hands it to Florilegium, where books are read. A book with no EPUB is got as a PDF,
 //! when one is clearly the book: Spool keeps the PDF, and Florilegium makes an EPUB of it,
 //! reading a scan with its own OCR, and adds that without asking for a review.
@@ -18,6 +20,7 @@ pub mod florilegium;
 pub mod index;
 pub mod openlibrary;
 pub mod text;
+pub mod zlib;
 
 use crate::app::App;
 use crate::db::{json, now, Db};
@@ -37,6 +40,9 @@ pub struct BookSettings {
     /// Where Florilegium answers, such as `http://melchior:8790`; empty keeps books in Spool.
     pub florilegium_url: String,
     pub florilegium_token: String,
+    /// A Z-Library account, tried for a book that cannot be had any other way.
+    pub zlib_email: String,
+    pub zlib_password: String,
     /// Languages books are read in, as codes: "en", or "en, el, grc, la". The index holds
     /// these alone.
     pub languages: String,
@@ -44,7 +50,7 @@ pub struct BookSettings {
 
 impl Default for BookSettings {
     fn default() -> Self {
-        BookSettings { annas_key: String::new(), florilegium_url: String::new(), florilegium_token: String::new(), languages: "en".into() }
+        BookSettings { annas_key: String::new(), florilegium_url: String::new(), florilegium_token: String::new(), zlib_email: String::new(), zlib_password: String::new(), languages: "en".into() }
     }
 }
 
@@ -295,6 +301,9 @@ pub struct Books {
     pub stopped: tokio::sync::Notify,
     /// Florilegium's shelf as last read. See [`florilegium`].
     pub florilegium: Mutex<florilegium::Cache>,
+    /// Signed in to Z-Library, and when its downloads for the day were last found used up.
+    pub zlib: Mutex<Option<zlib::Session>>,
+    pub zlib_spent: Mutex<i64>,
 }
 
 impl Books {
@@ -303,7 +312,7 @@ impl Books {
         let mut state: dump::IndexState = db.get_setting("book_index");
         // A build cut short by a restart is not running any more.
         state.building = false;
-        Books { shelf: index::Shelf::new(&dir), index_state: Mutex::new(state), allowance: Mutex::new(db.get_setting("book_allowance")), working: Default::default(), dir, stopping: Default::default(), stopped: Default::default(), florilegium: Default::default() }
+        Books { shelf: index::Shelf::new(&dir), index_state: Mutex::new(state), allowance: Mutex::new(db.get_setting("book_allowance")), working: Default::default(), dir, stopping: Default::default(), stopped: Default::default(), florilegium: Default::default(), zlib: Default::default(), zlib_spent: Default::default() }
     }
 
     /// Spool is stopping.
@@ -859,6 +868,13 @@ impl App {
                     fallback::fetch(&self.http, &s, &dest, 200_000_000, &place).await
                 }
             };
+            let got = match got {
+                Ok(how) => Ok(how),
+                Err(e) => match self.from_zlib(b, &c, &dest).await {
+                    Ok(how) => Ok(how),
+                    Err(z) => Err(anyhow::anyhow!("{e:#}; {z}")),
+                },
+            };
             match got {
                 Ok(how) => tracing::info!(book = %b.title, md5 = %c.md5, how, "a book was had without Anna's Archive's servers"),
                 Err(e) => {
@@ -900,7 +916,8 @@ impl App {
                 return Ok(());
             }
         };
-        if !c.picked && !is_the_book(b, &opened) {
+        let same = annas::file_md5(&dest).await.map(|m| m == c.md5).unwrap_or(false);
+        if (!c.picked || !same) && !is_the_book(b, &opened) {
             let _ = std::fs::remove_file(&dest);
             let by = opened.authors.first().map(|a| format!(" by {a}")).unwrap_or_default();
             self.turn_down(b, &c.md5, format!("the EPUB says it is \u{201c}{}\u{201d}{by}", opened.title));
@@ -920,6 +937,53 @@ impl App {
         b.note.clear();
         tracing::info!(book = %b.title, md5 = %c.md5, "downloaded a book");
         Ok(())
+    }
+
+    /// The book from Z-Library, when an account is set: the file most like the one chosen.
+    async fn from_zlib(&self, b: &Book, c: &Candidate, dest: &std::path::Path) -> Result<String, zlib::Refused> {
+        let g = self.settings.general();
+        if g.books.zlib_email.is_empty() || g.books.zlib_password.is_empty() {
+            return Err(zlib::Refused::Other(anyhow::anyhow!("no Z-Library account is set")));
+        }
+        if now() - *self.books.zlib_spent.lock() < 6 * 3600 {
+            return Err(zlib::Refused::Spent);
+        }
+        let kept = self.books.zlib.lock().clone().filter(|s| s.email == g.books.zlib_email);
+        let session = match kept {
+            Some(s) => s,
+            None => {
+                let s = zlib::sign_in(&self.http, &g.books.zlib_email, &g.books.zlib_password).await?;
+                *self.books.zlib.lock() = Some(s.clone());
+                s
+            }
+        };
+        let format = if c.is_pdf() { "pdf" } else { "epub" };
+        let title = if c.title.is_empty() { wanted_title(b) } else { c.title.clone() };
+        let author = if c.author.is_empty() { b.authors.first().cloned().unwrap_or_default() } else { c.author.clone() };
+        let mut hits = zlib::search(&self.http, &session, &zlib::query(&title, &author), format).await;
+        if let Err(zlib::Refused::Account(_)) = hits {
+            // The session has lapsed: sign in again once.
+            let s = zlib::sign_in(&self.http, &g.books.zlib_email, &g.books.zlib_password).await?;
+            *self.books.zlib.lock() = Some(s.clone());
+            hits = zlib::search(&self.http, &s, &zlib::query(&title, &author), format).await;
+        }
+        let hits = hits?;
+        let Some(h) = zlib::likeliest(&hits, &wanted_title(b), format, c.size).or_else(|| zlib::likeliest(&hits, &title, format, c.size)) else {
+            return Err(zlib::Refused::Other(anyhow::anyhow!("Z-Library has no {format} of it")));
+        };
+        // A PDF cannot be checked to be the book, so only the very file will do.
+        if c.is_pdf() && h.size != c.size {
+            return Err(zlib::Refused::Other(anyhow::anyhow!("Z-Library has no PDF of the same size")));
+        }
+        let session = self.books.zlib.lock().clone().unwrap_or(session);
+        match zlib::fetch(&self.http, &session, h, dest, 200_000_000).await {
+            Ok(()) => Ok(format!("from Z-Library, its book {}", h.id)),
+            Err(zlib::Refused::Spent) => {
+                *self.books.zlib_spent.lock() = now();
+                Err(zlib::Refused::Spent)
+            }
+            Err(e) => Err(e),
+        }
     }
 
     async fn send(&self, b: &mut Book) -> Result<()> {
@@ -1021,6 +1085,7 @@ impl App {
             "index_books": self.books.shelf.books(),
             "allowance": *self.books.allowance.lock(),
             "has_key": !g.books.annas_key.is_empty(),
+            "zlib": !g.books.zlib_email.is_empty() && !g.books.zlib_password.is_empty(),
             "florilegium": !g.books.florilegium_url.is_empty(),
             "languages": g.books.languages(),
             "counts": counts,

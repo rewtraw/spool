@@ -5,7 +5,7 @@ use super::*;
 /// The settings' secrets, by where they are in the settings. They are sent to a browser
 /// blank, with whether each is set; a change that leaves one blank or out keeps it, and null
 /// clears it.
-const SECRETS: &[&[&str]] = &[&["tmdb_api_key"], &["plex_token"], &["opensubtitles_api_key"], &["opensubtitles_password"], &["books", "annas_key"], &["books", "florilegium_token"], &["soulseek", "password"]];
+const SECRETS: &[&[&str]] = &[&["tmdb_api_key"], &["plex_token"], &["opensubtitles_api_key"], &["opensubtitles_password"], &["books", "annas_key"], &["books", "florilegium_token"], &["books", "zlib_password"], &["soulseek", "password"]];
 
 fn at<'a>(v: &'a mut Value, path: &[&str]) -> Option<&'a mut Value> {
     path.iter().try_fold(v, |v, k| v.get_mut(*k))
