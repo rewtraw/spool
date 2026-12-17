@@ -916,8 +916,13 @@ impl App {
                 return Ok(());
             }
         };
+        // A file other than the one chosen (Z-Library's) must show it is the book: by its ISBN,
+        // or by its title and its author both.
         let same = annas::file_md5(&dest).await.map(|m| m == c.md5).unwrap_or(false);
-        if (!c.picked || !same) && !is_the_book(b, &opened) {
+        let by_author = || opened.authors.iter().any(|a| b.authors.iter().chain(std::iter::once(&c.author)).any(|w| text::author_alike(w, a) >= 0.6));
+        let by_isbn = !opened.isbns.is_empty() && opened.isbns.iter().any(|i| b.isbns.contains(i));
+        let fits = if same { c.picked || is_the_book(b, &opened) } else { by_isbn || (is_the_book(b, &opened) && by_author()) };
+        if !fits {
             let _ = std::fs::remove_file(&dest);
             let by = opened.authors.first().map(|a| format!(" by {a}")).unwrap_or_default();
             self.turn_down(b, &c.md5, format!("the EPUB says it is \u{201c}{}\u{201d}{by}", opened.title));
@@ -968,7 +973,7 @@ impl App {
             hits = zlib::search(&self.http, &s, &zlib::query(&title, &author), format).await;
         }
         let hits = hits?;
-        let Some(h) = zlib::likeliest(&hits, &wanted_title(b), format, c.size).or_else(|| zlib::likeliest(&hits, &title, format, c.size)) else {
+        let Some(h) = zlib::likeliest(&hits, &wanted_title(b), &author, format, c.size).or_else(|| zlib::likeliest(&hits, &title, &author, format, c.size)) else {
             return Err(zlib::Refused::Other(anyhow::anyhow!("Z-Library has no {format} of it")));
         };
         // A PDF cannot be checked to be the book, so only the very file will do.

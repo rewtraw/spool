@@ -164,12 +164,15 @@ fn refused(error: &str) -> Refused {
     }
 }
 
-/// The likeliest of Z-Library's files to be the one chosen, of `size` bytes, among those whose
-/// title is like the book's: the one of exactly that size, or else the nearest in size.
-pub fn likeliest<'a>(hits: &'a [Hit], title: &str, format: &str, size: u64) -> Option<&'a Hit> {
+/// The likeliest of Z-Library's files to be the one chosen, of `size` bytes: among those whose
+/// title and author are both like the book's, the one of exactly that size, or else the one
+/// whose title is likest, and of those the nearest in size. A title alone is not enough: "The
+/// Initiation" is near enough to "Initiates of the Flame" in letters to pass for it.
+pub fn likeliest<'a>(hits: &'a [Hit], title: &str, author: &str, format: &str, size: u64) -> Option<&'a Hit> {
+    use super::text::{author_alike, title_alike};
     hits.iter()
-        .filter(|h| h.extension == format && super::text::title_alike(title, &h.title) >= 0.75)
-        .min_by_key(|h| (h.size != size, h.size.abs_diff(size)))
+        .filter(|h| h.extension == format && title_alike(title, &h.title) >= 0.75 && author_alike(author, &h.author) >= 0.6)
+        .min_by_key(|h| (h.size != size, -((title_alike(title, &h.title) * 20.0).round() as i64), h.size.abs_diff(size)))
 }
 
 /// Download a file of Z-Library's into `dest`. It is not checked here: Z-Library's file need
@@ -214,17 +217,21 @@ pub fn query(title: &str, author: &str) -> String {
 mod tests {
     use super::*;
 
-    fn h(title: &str, ext: &str, size: u64) -> Hit {
-        Hit { id: "1".into(), hash: "a".into(), title: title.into(), extension: ext.into(), size, ..Default::default() }
+    fn h(title: &str, author: &str, ext: &str, size: u64) -> Hit {
+        Hit { id: "1".into(), hash: "a".into(), title: title.into(), author: author.into(), extension: ext.into(), size }
     }
 
     #[test]
-    fn takes_the_same_size_then_the_nearest() {
-        let hits = [h("The Initiates of the Flame", "epub", 553_000), h("The Initiates of the Flame", "epub", 645_000), h("The Initiates of the Flame", "pdf", 645_100), h("Something Else Entirely", "epub", 645_100)];
-        assert_eq!(likeliest(&hits, "Initiates of the Flame", "epub", 645_000).map(|h| h.size), Some(645_000));
-        assert_eq!(likeliest(&hits, "Initiates of the Flame", "epub", 600_000).map(|h| h.size), Some(645_000));
-        assert_eq!(likeliest(&hits, "Initiates of the Flame", "pdf", 1).map(|h| h.size), Some(645_100));
-        assert_eq!(likeliest(&hits, "The Sovereign Individual", "epub", 645_000), None);
+    fn takes_the_same_size_then_the_likest_title_then_the_nearest() {
+        let hall = "Manly P. Hall";
+        let hits = [h("The Initiates of the Flame", hall, "epub", 553_000), h("The Initiates of the Flame", hall, "epub", 645_000), h("The Initiates of the Flame", hall, "pdf", 645_100), h("Something Else Entirely", hall, "epub", 645_100), h("The Initiation", "Diane Hoh", "epub", 14_000_000)];
+        let want = |format, size| likeliest(&hits, "Initiates of the Flame", "Hall, Manly Palmer", format, size).map(|h| h.size);
+        assert_eq!(want("epub", 645_000), Some(645_000));
+        assert_eq!(want("epub", 600_000), Some(645_000));
+        // Nearest in size is another book by another author: not taken.
+        assert_eq!(want("epub", 14_551_288), Some(645_000));
+        assert_eq!(want("pdf", 1), Some(645_100));
+        assert_eq!(likeliest(&hits, "The Sovereign Individual", "James Dale Davidson", "epub", 645_000), None);
     }
 
     #[test]
