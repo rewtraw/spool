@@ -853,6 +853,9 @@ pub fn folder_problem(folder: &str) -> Option<String> {
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::MetadataExt;
     let dir = Path::new(folder);
+    // A share mounted when it is wanted is only mounted once something reads in it. Until then
+    // what is there is an empty folder of the system's, which nobody may write in.
+    let _ = std::fs::read_dir(dir).map(|mut d| d.next().is_some());
     if dir.exists() && !dir.is_dir() {
         return Some(format!("{folder} is a file, not a folder"));
     }
