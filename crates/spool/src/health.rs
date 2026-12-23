@@ -397,7 +397,7 @@ impl App {
                 // The web app has the names of Spool's own; a module's are the module's to say.
                 let label = self.modules.iter().flat_map(|m| m.tasks()).find(|t| t.name == name).map(|t| t.label);
                 let known = label.is_some() || crate::scheduler::TASKS.contains(&name.as_str());
-                out.push(check(format!("task:{name}"), AROUND, label.unwrap_or(&name), State::Note, format!("{}.", why.trim_end_matches('.')), known.then(|| Fix::Run { label: "Run it again", task: name })));
+                out.push(check(format!("task:{name}"), AROUND, label.map_or_else(|| name.clone(), String::from), State::Note, format!("{}.", why.trim_end_matches('.')), known.then(|| Fix::Run { label: "Run it again", task: name })));
             }
         }
     }
