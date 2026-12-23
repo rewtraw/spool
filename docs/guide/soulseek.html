@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Soulseek · Spool</title>
+<meta name="description" content="Albums are looked for on the Usenet indexers first. When nothing there would do, Spool looks on Soulseek, a network of people sharing their music folders, and downloads the best folder it finds from one person. The folder is checked and filed like any download: it must have the album&amp;#39;s tracks, be all FLAC or all 320k, and its tags must not name another album.">
+<link rel="icon" href="../assets/mark.svg">
+<style>
+  :root {
+    --bg: #0d0d0f; --surface: #151518; --raised: #1d1d21; --line: #2a2a30;
+    --text: #efe9dc; --muted: #9d968a; --faint: #6f6a61;
+    --accent: #4d78ff; --accent-soft: rgba(77, 120, 255, 0.16);
+    --serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
+    --sans: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', system-ui, sans-serif;
+    --mono: ui-monospace, 'SF Mono', Menlo, monospace;
+    color-scheme: dark;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f6f1e7; --surface: #fffdf8; --raised: #f0e9db; --line: #dcd3c1;
+      --text: #1b1a17; --muted: #635e54; --faint: #8d877b;
+      --accent: #1f4fd6; --accent-soft: rgba(31, 79, 214, 0.1);
+      color-scheme: light;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 20px; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16.5px/1.65 var(--sans); -webkit-font-smoothing: antialiased; }
+  a { color: inherit; text-decoration: none; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+
+  header { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; border-bottom: 1px solid var(--line); }
+  .brand { display: flex; align-items: center; gap: 11px; font: 600 23px/1 var(--serif); }
+  .brand .mark { width: 30px; height: 30px; background: var(--accent); -webkit-mask: url(../assets/mark.svg) center / contain no-repeat; mask: url(../assets/mark.svg) center / contain no-repeat; }
+  .brand small { font: 500 15px/1 var(--sans); color: var(--muted); margin-left: 4px; }
+  header nav { display: flex; gap: 26px; font-size: 15px; color: var(--muted); }
+  header nav a:hover { color: var(--text); }
+
+  .layout { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 56px; padding-top: 40px; }
+  .side { font-size: 14.5px; }
+  .side .inner { position: sticky; top: 24px; max-height: calc(100vh - 48px); overflow-y: auto; display: grid; gap: 2px; padding-bottom: 24px; }
+  .side summary { display: none; }
+  .side p { margin: 18px 0 4px; font-size: 12px; letter-spacing: 0.13em; text-transform: uppercase; color: var(--faint); font-weight: 600; }
+  .side a { display: block; padding: 5px 10px; border-radius: 7px; color: var(--muted); }
+  .side a:hover { color: var(--text); }
+  .side a.on { color: var(--text); background: var(--accent-soft); font-weight: 600; }
+  .side a.sub { padding: 3px 10px 3px 22px; font-size: 13.5px; }
+
+  article { max-width: 740px; min-width: 0; }
+  h1 { font: 600 clamp(32px, 4.6vw, 44px)/1.1 var(--serif); letter-spacing: -0.012em; margin: 0 0 20px; text-wrap: balance; }
+  h2 { font: 600 26px/1.2 var(--serif); margin: 52px 0 12px; padding-top: 4px; }
+  h3 { font: 600 19px/1.3 var(--serif); margin: 34px 0 8px; }
+  h2 a:hover::after, h3 a:hover::after { content: ' #'; color: var(--faint); }
+  h1 + p { font-size: 18.5px; color: var(--muted); }
+  p, ul, ol { margin: 0 0 16px; }
+  ul, ol { padding-left: 24px; }
+  li { margin: 5px 0; }
+  li > p { margin-bottom: 8px; }
+  li > ul, li > ol, li > .scroll { margin-top: 8px; }
+  strong { font-weight: 600; }
+  article p a, article li a, article td a { color: var(--accent); }
+  article p a:hover, article li a:hover, article td a:hover { text-decoration: underline; }
+  code { font: 0.88em var(--mono); background: var(--raised); padding: 2px 5px; border-radius: 5px; overflow-wrap: anywhere; }
+  pre { margin: 0 0 20px; padding: 18px 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); font: 14px/1.7 var(--mono); overflow-x: auto; }
+  pre code { background: none; padding: 0; font-size: inherit; overflow-wrap: normal; }
+  .scroll { overflow-x: auto; margin: 0 0 20px; border: 1px solid var(--line); border-radius: 12px; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; }
+  th, td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  th { font-size: 12.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--faint); background: var(--surface); white-space: nowrap; }
+  tr:last-child td { border-bottom: 0; }
+  td:first-child { min-width: 150px; }
+
+  .around { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 56px; }
+  .around a { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; font: 600 17px/1.3 var(--serif); }
+  .around a:hover { border-color: var(--muted); }
+  .around a span { display: block; font: 600 12px/1.6 var(--sans); letter-spacing: 0.13em; text-transform: uppercase; color: var(--faint); }
+  .around .next { text-align: right; }
+
+  footer { margin-top: 72px; padding: 26px 0 56px; border-top: 1px solid var(--line); color: var(--faint); font-size: 14.5px; display: flex; gap: 8px 26px; flex-wrap: wrap; }
+  footer a { color: var(--accent); }
+  footer a:hover { text-decoration: underline; }
+
+  @media (max-width: 860px) {
+    .layout { grid-template-columns: 1fr; gap: 22px; padding-top: 20px; }
+    .brand small { display: none; }
+    .side { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+    .side summary { display: block; padding: 12px 16px; font-weight: 600; cursor: pointer; }
+    .side .inner { position: static; max-height: none; padding: 0 8px 12px; }
+    .side a.sub { display: none; }
+    h2 { margin-top: 40px; }
+  }
+</style>
+</head>
+<body>
+<!-- Made from docs/soulseek.md by web/scripts/build-docs.mjs. Change that file, not this one. -->
+<div class="wrap">
+  <header>
+    <a class="brand" href="../"><span class="mark"></span>Spool<small>Guides</small></a>
+    <nav>
+      <a href="./">All guides</a>
+      <a href="https://github.com/rewtraw/spool">GitHub</a>
+    </nav>
+  </header>
+  <div class="layout">
+    <aside class="side">
+      <details open>
+        <summary>Guides</summary>
+        <nav class="inner" aria-label="Guides"><a class="home" href="./">All guides</a><p>Start here</p><a href="getting-started.html">Getting started</a><a href="your-library.html">Your library</a><p>Using it</p><a href="locations.html">More than one place</a><a href="helper.html">A helper on the NAS</a><a href="players.html">On a television</a><a href="plex.html">Beside Plex</a><a href="collections.html">Collections and anime</a><a href="compact.html">Compact versions</a><a href="videos.html">Videos and lists</a><a class="on" aria-current="page" href="soulseek.html">Soulseek</a><a class="sub" href="#setting-it-up">Setting it up</a><a class="sub" href="#what-is-chosen">What is chosen</a><a class="sub" href="#how-often-it-searches">How often it searches</a><a class="sub" href="#what-others-can-see">What others can see</a><a class="sub" href="#the-client">The client</a><a href="clips.html">Clips</a><a href="local-files.html">Files it recognises</a><a href="assistants.html">AI assistants</a><p>Reference</p><a href="api.html">The HTTP API</a><a href="architecture.html">How it is put together</a><a href="ideas.html">Ideas</a></nav>
+      </details>
+    </aside>
+    <article>
+<h1>Soulseek</h1>
+<p>Albums are looked for on the Usenet indexers first. When nothing there would do, Spool looks on Soulseek, a network of people sharing their music folders, and downloads the best folder it finds from one person. The folder is checked and filed like any download: it must have the album&#39;s tracks, be all FLAC or all 320k, and its tags must not name another album.</p>
+<p>Spool shares your music folders back, two uploads at a time. Soulseek expects that: many people send nothing to someone who shares nothing.</p>
+<h2 id="setting-it-up"><a href="#setting-it-up">Setting it up</a></h2>
+<p>Under Settings, Connections, Soulseek, give a username and a password. There is no sign-up: the first time a name nobody has taken signs in, the server makes the account with that password. A forgotten password cannot be reset, so keep it somewhere.</p>
+<p>Forward the port shown there, 2234 unless you change it, on your router to the machine Spool runs on, for TCP. Without it Spool still works, but it can only reach people whose own port is open.</p>
+<h2 id="what-is-chosen"><a href="#what-is-chosen">What is chosen</a></h2>
+<p>Among the folders found, the one with the best copy is taken: FLAC before 320k. Between equal copies, someone who would send it at once comes first, then a short queue, then speed. Someone whose queue was longer than 50 is passed over, and no more than two albums are asked of one person at once. A folder&#39;s path must name the album: as <code>Artist - Album</code>, as the album&#39;s own folder inside one named for the artist, or, for an album filed its own way as a series often is, with every word of the artist&#39;s name and the album&#39;s in it and exactly the album&#39;s tracks.</p>
+<p>The other folders that would do are kept, and tried in turn when one does not, without searching again. A folder is given up, and the next tried, when its owner:</p>
+<ul>
+<li>has not said where it is in their queue within fifteen minutes,</li>
+<li>has it further back than 20th in their queue,</li>
+<li>has not begun sending it within an hour, or</li>
+<li>has sent nothing for an hour.</li>
+</ul>
+<p>One its owner refuses is passed over from then on. Time Spool is not signed in does not count against anyone.</p>
+<h2 id="how-often-it-searches"><a href="#how-often-it-searches">How often it searches</a></h2>
+<p>Searches Spool makes by itself are wishlist searches, which the server allows one of every twelve minutes or so; albums take turns, and each is looked for on Soulseek at most once a day. Look now, on an album&#39;s page, searches at once. The indexers are still asked every six hours.</p>
+<h2 id="what-others-can-see"><a href="#what-others-can-see">What others can see</a></h2>
+<p>Others see your music folders as <code>Music\Artist - Album (Year) [FLAC]\01 Track.flac</code>, and nothing outside them. The person who sends you a file, and those you send to, see your IP address.</p>
+<h2 id="the-client"><a href="#the-client">The client</a></h2>
+<p>Spool speaks the protocol itself, with no other program to install. It follows the description the Nicotine+ project keeps, signs in as a client of its own, and leaves out chat rooms, private messages and browsing other people&#39;s shares.</p>
+<nav class="around" aria-label="Other guides"><a class="prev" href="videos.html"><span>Before</span>Videos from YouTube and other sites, and lists that add themselves</a><a class="next" href="clips.html"><span>Next</span>Clips</a></nav>
+    </article>
+  </div>
+  <footer>
+    <a href="https://github.com/rewtraw/spool/blob/main/docs/soulseek.md">Change this page on GitHub</a>
+    <a href="../">Spool's front page</a>
+    <span>Spool is free software under the GNU GPL v3.</span>
+  </footer>
+</div>
+<script>if (matchMedia('(max-width: 860px)').matches) document.querySelector('.side details').open = false;</script>
+</body>
+</html>

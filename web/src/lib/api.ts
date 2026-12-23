@@ -266,6 +266,8 @@ export interface Channel {
   /** Whether what it posts is fetched as it is posted. */
   follow: boolean;
   checked_at: number;
+  /** Private, with every video in it: kept from players, the activity and its history. */
+  private?: boolean;
 }
 
 export interface Title {
@@ -273,6 +275,10 @@ export interface Title {
   watched?: Watched;
   /** Set when the title is a channel on a video site rather than a series. */
   channel?: Channel | null;
+  /** For a channel, to those who manage Spool: how many of its videos are private. */
+  private_videos?: number;
+  /** For a channel: private, or with only private videos. Shown only under Hidden. */
+  hidden?: boolean;
   original_language?: string | null;
   /** The AniList entries it is, when it is anime; empty when it is not. */
   anilist?: number[];
@@ -345,7 +351,7 @@ export interface Episode {
   monitored: boolean;
   file_id?: number | null;
   /** The video on its site, for an episode of a channel. */
-  video?: { site: string; id: string; url: string } | null;
+  video?: { site: string; id: string; url: string; private?: boolean } | null;
 }
 
 export interface MediaFile {

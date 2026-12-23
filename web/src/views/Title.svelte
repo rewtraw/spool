@@ -254,6 +254,17 @@
     load();
   }
 
+  /** A private channel, or video, is kept from players, the activity and its history, and shown here only under Hidden. */
+  async function makePrivate(on: boolean) {
+    await act(() => api.post(`/channels/${id}/private`, { private: on }), on ? 'Private. Kept out of Infuse, the activity and history; in the library under Channels → Hidden.' : 'No longer private');
+    load();
+  }
+
+  async function videoPrivate(e: Episode, on: boolean) {
+    await act(() => api.post(`/episodes/${e.id}/private`, { private: on }), on ? `“${e.title}” is private` : `“${e.title}” is no longer private`);
+    load();
+  }
+
   async function toggleSeason(n: number, monitored: boolean) {
     await act(() => api.patch(`/titles/${id}/seasons/${n}`, { monitored }));
     load();
@@ -452,6 +463,7 @@
         <!-- A channel: its videos come from its site, so there is nothing to search for or monitor. -->
         <div class="controls">
           <label class="check"><input type="checkbox" checked={t.channel.follow} onchange={(e) => follow(e.currentTarget.checked)} /> Follow: fetch what it posts</label>
+          <label class="check" title="Kept out of Infuse and other players, the activity and its history, and shown in the library only under Channels → Hidden"><input type="checkbox" checked={!!t.channel.private} onchange={(e) => makePrivate(e.currentTarget.checked)} /> Private, with every video in it</label>
           {#if t.channel.url}<a class="btn small ghost" href={t.channel.url} target="_blank" rel="noreferrer">Open on {t.network ?? 'its site'}</a>{/if}
         </div>
         <div class="row wrap">
@@ -608,11 +620,13 @@
                     {:else if !f && e.monitored}<span class="chip warn">Missing</span>
                     {:else if !f}<span class="chip">Not here</span>{/if}
                     {#if app.manages && !f && aired(e) && locked}<span class="faint small" title={locked}>{t.moving ? 'being moved' : t.offline ? `${t.location ?? 'its location'} is away` : `no searching on ${t.location}`}</span>{/if}
-                    {#if f && infuseEpisode(e, f)}<a class="btn small ghost" href={infuseEpisode(e, f)} title="Plays the episode in Infuse on this device." aria-label="Play episode {e.episode} in Infuse">Play</a>{/if}
+                    {#if app.manages && t.channel && e.video && (t.channel.private || e.video.private)}<span class="chip" title="Kept out of Infuse and other players, the activity and its history">Private</span>{/if}
+                    {#if f && infuseEpisode(e, f) && !t.channel?.private && !e.video?.private}<a class="btn small ghost" href={infuseEpisode(e, f)} title="Plays the episode in Infuse on this device." aria-label="Play episode {e.episode} in Infuse">Play</a>{/if}
                     {#if app.manages && aired(e) && !locked && !t.channel}<button class="btn small ghost" disabled={!!searching} onclick={() => search({ episode: e.id }, true, `e${e.id}`)} aria-label="Search for episode {e.episode}">{searching === `e${e.id}` ? '…' : 'Search'}</button>{/if}
                     {#if f && t.channel}<button class="btn small ghost" class:primary={!!readyVideo[f.id]} disabled={!!savingVideo[f.id]} title="Saves the video to this device: on a phone, Save Video in the share sheet puts it in Photos" onclick={() => saveVideo(e, f)}>{savingVideo[f.id] ? 'Fetching…' : readyVideo[f.id] ? 'Save it now' : 'Save'}</button>{/if}
                     {#if f && t.channel && shared.address}<button class="btn small ghost" title="A link that plays it for anyone on the internet, at {shared.address}" onclick={() => shareVideo(f)}>{shareOf(f)?.state === 'making' ? 'Sharing…' : shareOf(f) ? 'Shared link' : 'Share'}</button>{/if}
                     {#if f && !t.offline}<button class="btn small ghost" title="Cut a clip from it, chosen by what is said" onclick={() => clipFrom(e)}>Clip</button>{/if}
+                    {#if app.manages && t.channel && e.video && !t.channel.private}<button class="btn small ghost" title={e.video.private ? 'Offer it to players again, and keep its history' : 'Keep it out of Infuse and other players, the activity and its history'} onclick={() => videoPrivate(e, !e.video?.private)}>{e.video.private ? 'Unhide' : 'Hide'}</button>{/if}
                     {#if e.video?.url}<a class="btn small ghost" href={e.video.url} target="_blank" rel="noreferrer" title="The video on {t.network ?? 'its site'}">Source</a>{/if}
                     {#if f && app.manages}<button class="btn small ghost" aria-expanded={!!openSubs[e.id]} onclick={() => (openSubs[e.id] = !openSubs[e.id])}>Subtitles</button>{/if}
                     {#if f && app.manages}<button class="btn small ghost danger" onclick={() => deleteFile(f)}>Delete</button>{/if}

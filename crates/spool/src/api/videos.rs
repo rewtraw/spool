@@ -27,7 +27,7 @@ pub(super) async fn videos(State(app): State<App>) -> R<Value> {
             let have = counts.get(&t.id).map(|c| c.0).unwrap_or(0);
             Some(json!({
                 "title_id": t.id, "title": t.title, "site": c.site, "site_name": crate::videos::site_name(&c.site), "url": c.url,
-                "follow": c.follow, "checked_at": c.checked_at, "videos": have, "poster": crate::art::small_url(&t),
+                "follow": c.follow, "private": c.private, "checked_at": c.checked_at, "videos": have, "poster": crate::art::small_url(&t),
             }))
         })
         .collect();
@@ -46,6 +46,9 @@ pub(super) struct AddVideo {
     take: Take,
     #[serde(default)]
     follow: bool,
+    /// Private: kept out of players, the activity and its history.
+    #[serde(default)]
+    private: bool,
 }
 
 fn newest() -> Take {
@@ -54,7 +57,7 @@ fn newest() -> Take {
 
 /// Ask for a link: one video, or a channel, account or playlist.
 pub(super) async fn add_video(State(app): State<App>, Json(b): Json<AddVideo>) -> R<Value> {
-    let added = app.videos_add(&b.url, b.take, b.follow).await.map_err(|e| ApiError(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
+    let added = app.videos_add(&b.url, b.take, b.follow, b.private).await.map_err(|e| ApiError(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
     Ok(Json(json!(added)))
 }
 
@@ -81,6 +84,20 @@ pub(super) async fn follow_channel(State(app): State<App>, Path(id): Path<i64>, 
         let app = app.clone();
         tokio::spawn(async move { app.run_task("videos").await });
     }
+    Ok(Json(json!({"ok": true})))
+}
+
+/// Make a channel private, with every video in it, or not: `{"private": true}`.
+pub(super) async fn private_channel(State(app): State<App>, Path(id): Path<i64>, Json(b): Json<Value>) -> R<Value> {
+    let private = b["private"].as_bool().ok_or_else(|| ApiError(StatusCode::BAD_REQUEST, "private, true or false?".into()))?;
+    app.channel_private(id, private).map_err(|e| ApiError(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
+    Ok(Json(json!({"ok": true})))
+}
+
+/// Make one video private, or not: `{"private": true}`.
+pub(super) async fn private_video(State(app): State<App>, Path(id): Path<i64>, Json(b): Json<Value>) -> R<Value> {
+    let private = b["private"].as_bool().ok_or_else(|| ApiError(StatusCode::BAD_REQUEST, "private, true or false?".into()))?;
+    app.video_private(id, private).map_err(|e| ApiError(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
     Ok(Json(json!({"ok": true})))
 }
 

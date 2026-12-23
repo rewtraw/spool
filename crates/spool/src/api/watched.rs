@@ -91,6 +91,8 @@ pub(super) async fn mark(State(app): State<App>, who: Option<axum::Extension<Who
             .db
             .episodes(t.id)?
             .into_iter()
+            // What is watched of a private video is not kept.
+            .filter(|e| !crate::videos::private(&t, e))
             .filter(|e| match (m.episode_id, m.season) {
                 (Some(id), _) => e.id == id,
                 (None, Some(season)) => e.season == season && e.file_id.is_some(),

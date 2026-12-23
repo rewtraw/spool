@@ -55,8 +55,14 @@ pub(super) struct Look {
 }
 
 /// Moments found by what is said in them, to choose clips from.
-pub(super) async fn search_dialogue(State(app): State<App>, Query(look): Query<Look>) -> R<Value> {
-    Ok(Json(json!(app.search_dialogue(&look.q, look.limit.unwrap_or(60), look.title_id).await?)))
+pub(super) async fn search_dialogue(State(app): State<App>, who: Option<axum::Extension<Who>>, Query(look): Query<Look>) -> R<Value> {
+    let mut found = app.search_dialogue(&look.q, look.limit.unwrap_or(60), look.title_id).await?;
+    // Private videos are not found by someone who does not manage Spool.
+    if !Who::of(who).manages {
+        let private = app.private_files()?;
+        found.moments.retain(|m| !private.contains(&m.file_id));
+    }
+    Ok(Json(json!(found)))
 }
 
 #[derive(Deserialize)]
@@ -67,7 +73,10 @@ pub(super) struct Between {
 }
 
 /// What is said in a file between two times, to see more of a moment found.
-pub(super) async fn dialogue_lines(State(app): State<App>, Query(b): Query<Between>) -> R<Value> {
+pub(super) async fn dialogue_lines(State(app): State<App>, who: Option<axum::Extension<Who>>, Query(b): Query<Between>) -> R<Value> {
+    if !Who::of(who).manages && app.private_files()?.contains(&b.file_id) {
+        return Err(not_found("file"));
+    }
     if !(b.from.is_finite() && b.to.is_finite()) || b.to - b.from > 1800.0 {
         return Err(ApiError(StatusCode::BAD_REQUEST, "ask for at most half an hour of lines at once".into()));
     }
@@ -81,8 +90,9 @@ pub(super) struct Whole {
 }
 
 /// Everything said in a film or an episode, to choose a clip from.
-pub(super) async fn dialogue_transcript(State(app): State<App>, Query(w): Query<Whole>) -> R<Value> {
+pub(super) async fn dialogue_transcript(State(app): State<App>, who: Option<axum::Extension<Who>>, Query(w): Query<Whole>) -> R<Value> {
     Ok(Json(match app.transcript(w.title_id, w.episode_id).await? {
+        Some((file_id, _)) if !Who::of(who).manages && app.private_files()?.contains(&file_id) => return Err(not_found("file")),
         Some((file_id, lines)) => json!({"file_id": file_id, "lines": lines}),
         None => json!({"file_id": null, "lines": []}),
     }))

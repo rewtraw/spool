@@ -236,7 +236,12 @@ impl Library {
         }
         let mut episodes: HashMap<i64, Vec<Episode>> = HashMap::new();
         let mut episode_title = HashMap::new();
+        // Private channels and private videos are never offered to a player.
+        let private_channels: HashSet<i64> = app.db.titles(Some(Kind::Series))?.iter().filter(|t| t.channel.as_ref().is_some_and(|c| c.private)).map(|t| t.id).collect();
         for mut e in app.db.all_episodes()? {
+            if private_channels.contains(&e.title_id) || e.video.as_ref().is_some_and(|v| v.private) {
+                continue;
+            }
             if compact {
                 e.file_id = e.file_id.and_then(|id| stands_for.get(&id).copied());
             }

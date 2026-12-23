@@ -146,7 +146,7 @@ const TOOLS: &[Tool] = &[
         read: false,
         destructive: false,
         description: "Download a video from YouTube, X, Instagram or any other site yt-dlp reads, by its link. It is filed under its channel or account, which the library keeps as a series (a season a year, an episode a video), with the site's captions as subtitles. A link to a channel, account or playlist brings its newest videos, all of them, or none, as take says; follow keeps fetching what the channel posts.",
-        schema: || obj(json!({"url": {"type": "string"}, "take": {"type": "string", "enum": ["newest", "all", "new"], "description": "For a channel, account or playlist: its ten newest videos (default), all of them, or only what it posts from now on."}, "follow": {"type": "boolean", "description": "Keep fetching what the channel posts. Default false."}}), &["url"]),
+        schema: || obj(json!({"url": {"type": "string"}, "take": {"type": "string", "enum": ["newest", "all", "new"], "description": "For a channel, account or playlist: its ten newest videos (default), all of them, or only what it posts from now on."}, "follow": {"type": "boolean", "description": "Keep fetching what the channel posts. Default false."}, "private": {"type": "boolean", "description": "Private: never offered to players such as Infuse, nothing watched of it is kept, and it is left out of the activity and history. For a channel link, the whole channel. Default false."}}), &["url"]),
     },
     Tool { name: "videos", read: true, destructive: false, description: "Videos asked for from sites and how each stands (queued, fetching with progress, filed, or failed with why), and the channels they are filed under, with whether each is followed.", schema: || obj(json!({}), &[]) },
     Tool {
@@ -823,7 +823,7 @@ impl Mcp {
                     "in_spool_with_files_not_in_plex": r["spool_only"]}))
             }
             "get_video" => {
-                let body = json!({"url": a["url"], "take": a["take"].as_str().unwrap_or("newest"), "follow": a["follow"].as_bool().unwrap_or(false)});
+                let body = json!({"url": a["url"], "take": a["take"].as_str().unwrap_or("newest"), "follow": a["follow"].as_bool().unwrap_or(false), "private": a["private"].as_bool().unwrap_or(false)});
                 self.post("/api/videos", body).await
             }
             "videos" => {

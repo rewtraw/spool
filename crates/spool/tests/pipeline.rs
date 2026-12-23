@@ -5599,7 +5599,7 @@ async fn a_video_from_a_site_is_filed_under_its_channel_with_its_captions() {
     std::fs::create_dir_all(w.root.join("Videos")).unwrap();
     w.app.spawn_videos();
 
-    let added = w.app.videos_add("https://www.youtube.com/watch?v=abc123", spool::videos::Take::Newest, false).await.unwrap();
+    let added = w.app.videos_add("https://www.youtube.com/watch?v=abc123", spool::videos::Take::Newest, false, false).await.unwrap();
     assert_eq!((added.added, added.what.as_str()), (1, "video"));
     let mut done = None;
     for _ in 0..200 {
@@ -5639,8 +5639,13 @@ async fn a_video_from_a_site_is_filed_under_its_channel_with_its_captions() {
     assert!(w.root.join("Videos/Some Channel/poster.jpg").is_file());
 
     // Asked for again: it is here already.
-    let again = w.app.videos_add("https://www.youtube.com/watch?v=abc123", spool::videos::Take::Newest, false).await.unwrap();
+    let again = w.app.videos_add("https://www.youtube.com/watch?v=abc123", spool::videos::Take::Newest, false, false).await.unwrap();
     assert_eq!((again.added, again.already), (0, 1));
+    assert!(w.app.db.history(Some(channel.id), 10).unwrap().iter().any(|h| h.kind == "video_filed"));
+    // Asked for again as private: the one here is made private.
+    w.app.videos_add("https://www.youtube.com/watch?v=abc123", spool::videos::Take::Newest, false, true).await.unwrap();
+    assert!(w.app.db.episodes(channel.id).unwrap()[0].video.as_ref().unwrap().private);
+    assert!(w.app.history_shown(w.app.db.history(Some(channel.id), 10).unwrap()).is_empty(), "its history is not shown");
     std::env::remove_var("SPOOL_YT_DLP");
 }
 
@@ -5696,4 +5701,96 @@ async fn settings_change_only_what_is_sent_and_keep_their_secrets() {
     assert_eq!(call(&api, "PATCH", "/api/settings", json!({"tmdb_api_key": "again"})).await.0, 200);
     let (_, setup) = call(&api, "GET", "/api/setup", Value::Null).await;
     assert!(setup["items"].as_array().unwrap().iter().any(|i| i["id"] == "tmdb" && i["done"] == true), "{setup}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_private_video_is_kept_from_players_the_history_and_those_who_only_watch() {
+    use serde_json::{json, Value};
+    use tower::ServiceExt;
+    let w = World::new(Mode::Active).await;
+    let router = spool::api::router(w.app.clone());
+    // A channel of two videos, each with its file.
+    let mut t: Title = serde_json::from_value(json!({"kind": "series", "title": "A Channel", "year": 2026, "seasons": [{"number": 2026, "monitored": true}],
+        "channel": {"site": "youtube", "id": "UC1", "url": "https://www.youtube.com/@a"}})).unwrap();
+    t.path = w.root.join("Videos/A Channel").to_string_lossy().to_string();
+    std::fs::create_dir_all(&t.path).unwrap();
+    w.app.db.save_title(&mut t).unwrap();
+    let mut eps = vec![];
+    for (n, name) in [(1, "Open"), (2, "Kept close")] {
+        let rel = format!("{name}.mkv");
+        std::fs::write(Path::new(&t.path).join(&rel), name.as_bytes()).unwrap();
+        let data = json!({"title_id": t.id, "rel_path": rel, "size": name.len(), "quality": QualityModel::new(Quality::Webdl1080p)}).to_string();
+        let file = w.app.db.with(|c| c.execute("INSERT INTO files(title_id, rel_path, size, data) VALUES (?1, ?2, ?3, ?4)", rusqlite::params![t.id, rel, name.len() as i64, data]).map(|_| c.last_insert_rowid())).unwrap();
+        let e: Episode = serde_json::from_value(json!({"title_id": t.id, "season": 2026, "episode": 1220 * 100 + n, "title": name, "file_id": file,
+            "video": {"site": "youtube", "id": format!("v{n}"), "url": format!("https://youtu.be/v{n}")}})).unwrap();
+        eps.push(w.app.db.upsert_episode(&e).unwrap());
+        w.app.db.with(|c| c.execute("UPDATE episodes SET file_id = ?2 WHERE id = ?1", [eps[eps.len() - 1], file])).unwrap();
+        w.app.db.add_history(Some(t.id), "video_filed", json!({"video": name, "channel": "A Channel", "url": format!("https://youtu.be/v{n}")})).unwrap();
+    }
+
+    // Players.
+    let mut g = w.app.settings.general();
+    g.players_enabled = true;
+    w.app.settings.set_general(&g).unwrap();
+    let door = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", door.local_addr().unwrap());
+    let jf = spool::jellyfin::router(w.app.clone());
+    tokio::spawn(async move { axum::serve(door, jf.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.unwrap() });
+    let http = reqwest::Client::new();
+    const WHO: &str = r#"MediaBrowser Client="Infuse-Direct", Device="Phone", DeviceId="test-device", Version="8.5""#;
+    // Signed in afresh each time: a password set signs a player out.
+    let offered = |kind: &'static str, pw: &'static str| {
+        let (http, url) = (http.clone(), url.clone());
+        async move {
+            let signed: Value = http.post(format!("{url}/Users/AuthenticateByName")).header("x-emby-authorization", WHO).json(&json!({"Username": "spool", "Pw": pw})).send().await.unwrap().json().await.unwrap();
+            let auth = format!(r#"{WHO}, Token="{}""#, signed["AccessToken"].as_str().unwrap());
+            let listed: Value = http.get(format!("{url}/Items?Recursive=true&IncludeItemTypes={kind}")).header("x-emby-authorization", auth).send().await.unwrap().json().await.unwrap();
+            let mut names: Vec<String> = listed["Items"].as_array().unwrap().iter().map(|i| i["Name"].as_str().unwrap().to_string()).collect();
+            names.sort();
+            names
+        }
+    };
+    let history = || async { call(&router, "GET", "/api/history", Value::Null).await.1.as_array().unwrap().iter().filter(|h| h["kind"] == "video_filed").map(|h| h["data"]["video"].as_str().unwrap().to_string()).collect::<Vec<_>>() };
+    assert_eq!(offered("Episode", "").await, ["Kept close", "Open"]);
+
+    // One video made private: players are not offered it, its history goes, and what is
+    // watched of it is not kept.
+    assert_eq!(call(&router, "POST", &format!("/api/episodes/{}/private", eps[1]), json!({"private": true})).await.0, 200);
+    assert_eq!(offered("Episode", "").await, ["Open"]);
+    assert_eq!(history().await, ["Open"]);
+    assert_eq!(call(&router, "POST", "/api/watched", json!({"title_id": t.id, "episode_id": eps[1], "played": true})).await.0, 404);
+    let (_, list) = call(&router, "GET", "/api/titles", Value::Null).await;
+    let row = list.as_array().unwrap().iter().find(|r| r["id"] == t.id).unwrap().clone();
+    assert_eq!((row["private_videos"].as_u64(), row["hidden"].as_bool()), (Some(1), Some(false)), "{row}");
+
+    // Someone who only watches is shown the channel without it.
+    let opened = router.clone().oneshot(axum::http::Request::builder().uri("/api/session").body(axum::body::Body::empty()).unwrap()).await.unwrap();
+    let mine = opened.headers().get("set-cookie").and_then(|c| c.to_str().ok()).map(|c| c.split(';').next().unwrap().to_string()).unwrap();
+    let as_me = Some(("cookie", mine.as_str()));
+    assert_eq!(call_as(&router, as_me, "POST", "/api/accounts", json!({"name": "Ada", "password": "hers"})).await.0, 200);
+    assert_eq!(call_as(&router, as_me, "PUT", "/api/accounts/1", json!({"password": "mine"})).await.0, 200);
+    let req = axum::http::Request::builder().method("POST").uri("/api/login").header("content-type", "application/json").body(axum::body::Body::from(json!({"name": "Ada", "password": "hers"}).to_string())).unwrap();
+    let ada = router.clone().oneshot(req).await.unwrap().headers().get("set-cookie").and_then(|c| c.to_str().ok()).map(|c| c.split(';').next().unwrap().to_string()).unwrap();
+    let as_ada = Some(("cookie", ada.as_str()));
+    let (_, page) = call_as(&router, as_ada, "GET", &format!("/api/titles/{}", t.id), Value::Null).await;
+    assert_eq!(page["episodes"].as_array().unwrap().iter().map(|e| e["title"].as_str().unwrap()).collect::<Vec<_>>(), ["Open"]);
+    assert_eq!(page["files"].as_array().unwrap().len(), 1);
+    assert!(page.get("private_videos").is_none());
+    assert_eq!(call_as(&router, as_ada, "POST", &format!("/api/episodes/{}/private", eps[1]), json!({"private": false})).await.0, 403, "only those who manage Spool change it");
+
+    // The whole channel made private: nothing of it is offered or listed, but to those who
+    // manage Spool, who find it under Hidden.
+    assert_eq!(call_as(&router, as_me, "POST", &format!("/api/channels/{}/private", t.id), json!({"private": true})).await.0, 200);
+    assert!(offered("Episode", "mine").await.is_empty() && offered("Series", "mine").await.is_empty());
+    assert!(call_as(&router, as_me, "GET", "/api/history", Value::Null).await.1.as_array().unwrap().iter().all(|h| h["kind"] != "video_filed"));
+    let (_, list) = call_as(&router, as_ada, "GET", "/api/titles", Value::Null).await;
+    assert!(!list.as_array().unwrap().iter().any(|r| r["id"] == t.id));
+    assert_eq!(call_as(&router, as_ada, "GET", &format!("/api/titles/{}", t.id), Value::Null).await.0, 404);
+    let (_, list) = call_as(&router, as_me, "GET", "/api/titles", Value::Null).await;
+    assert_eq!(list.as_array().unwrap().iter().find(|r| r["id"] == t.id).unwrap()["hidden"], true);
+
+    // And back.
+    assert_eq!(call_as(&router, as_me, "POST", &format!("/api/channels/{}/private", t.id), json!({"private": false})).await.0, 200);
+    assert_eq!(call_as(&router, as_me, "POST", &format!("/api/episodes/{}/private", eps[1]), json!({"private": false})).await.0, 200);
+    assert_eq!(offered("Episode", "mine").await, ["Kept close", "Open"]);
 }

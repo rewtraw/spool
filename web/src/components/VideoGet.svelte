@@ -10,14 +10,15 @@
   let { initial = '' }: { initial?: string } = $props();
 
   type Progress = { done_bytes: number; total_bytes: number; speed: number; eta: number | null; part: number };
-  type Video = { id: number; url: string; state: 'queued' | 'fetching' | 'filing' | 'done' | 'failed'; site: string; site_name: string; title: string; channel: string; day?: string | null; duration?: number | null; title_id?: number | null; error: string; added_at: number; updated_at: number; progress: Progress | null };
-  type Channel = { title_id: number; title: string; site: string; site_name: string; url: string; follow: boolean; checked_at: number; videos: number; poster?: string | null };
+  type Video = { id: number; url: string; state: 'queued' | 'fetching' | 'filing' | 'done' | 'failed'; site: string; site_name: string; title: string; channel: string; day?: string | null; duration?: number | null; title_id?: number | null; error: string; added_at: number; updated_at: number; progress: Progress | null; private?: boolean };
+  type Channel = { title_id: number; title: string; site: string; site_name: string; url: string; follow: boolean; private?: boolean; checked_at: number; videos: number; poster?: string | null };
   type Ready = { yt_dlp: boolean; folder: string | null; cookies: string };
 
   // The link it was opened with; it is opened again for another.
   let url = $state(untrack(() => initial));
   let take = $state<'newest' | 'all' | 'new'>('newest');
   let follow = $state(false);
+  let hidden = $state(false);
   let busy = $state(false);
   let videos = $state<Video[]>([]);
   let channels = $state<Channel[]>([]);
@@ -26,13 +27,14 @@
   let showSignIn = $state(false);
 
   const going = $derived(videos.filter((v) => v.state === 'queued' || v.state === 'fetching' || v.state === 'filing'));
-  const finished = $derived(videos.filter((v) => v.state === 'done' || v.state === 'failed'));
+  // What is private is found in the library under Channels → Hidden, not listed here once it is in.
+  const finished = $derived(videos.filter((v) => (v.state === 'done' || v.state === 'failed') && !v.private));
 
   async function load() {
     try {
       const r = await api.get<{ videos: Video[]; channels: Channel[]; ready: Ready }>('/videos');
       videos = r.videos;
-      channels = r.channels.sort((a, b) => a.title.localeCompare(b.title));
+      channels = r.channels.filter((c) => !c.private).sort((a, b) => a.title.localeCompare(b.title));
       if (!ready) cookies = r.ready.cookies;
       ready = r.ready;
     } catch {}
@@ -52,12 +54,12 @@
     if (!link) return;
     busy = true;
     try {
-      const r = await api.post<{ added: number; already: number; what: string; name: string; listed: number; title_id?: number | null }>('/videos', { url: link, take, follow });
+      const r = await api.post<{ added: number; already: number; what: string; name: string; listed: number; title_id?: number | null }>('/videos', { url: link, take, follow, private: hidden });
       if (r.what === 'video') {
-        toast(r.added ? `Fetching “${r.name}”` : `“${r.name}” is here or on its way already`);
+        toast(r.added ? `Fetching “${r.name}”${hidden ? ', privately' : ''}` : `“${r.name}” is here or on its way already${hidden ? '. It is private now' : ''}`);
       } else {
         const got = take === 'new' ? 'Nothing fetched now' : `${r.added} ${r.added === 1 ? 'video' : 'videos'} on the way${r.already ? `, ${r.already} here already` : ''}`;
-        toast(`${r.name}: ${got}${follow ? '. Following it.' : '.'}`);
+        toast(`${r.name}: ${got}${follow ? '. Following it.' : '.'}${hidden ? ' The channel is private.' : ''}`);
       }
       url = '';
       await load();
@@ -112,6 +114,7 @@
       </select>
     </label>
     <label class="check"><input type="checkbox" bind:checked={follow} /> Follow, and fetch what it posts from now on</label>
+    <label class="check" title="Not offered to Infuse or other players, nothing watched of it is kept, and it is left out of the activity and its history. Find it in the library under Channels → Hidden."><input type="checkbox" bind:checked={hidden} /> Private: kept out of Infuse, the activity and history</label>
   </div>
   <p class="faint small">YouTube, X, Instagram, TikTok, Vimeo and well over a thousand other sites. Each video is filed under the channel or account that posted it, a year at a time, with the site's captions as subtitles, so it can be played, searched for what is said and clipped like any episode.</p>
 </form>
@@ -122,7 +125,7 @@
     {#each going as v (v.id)}
       <div class="card item">
         <div class="grow">
-          <div class="row wrap top"><span class="t">{v.title || v.url}</span><span class="chip">{v.site_name}</span></div>
+          <div class="row wrap top"><span class="t">{v.title || v.url}</span><span class="chip">{v.site_name}</span>{#if v.private}<span class="chip">Private</span>{/if}</div>
           {#if v.channel}<div class="faint small">{v.channel}{v.day ? ` · ${v.day}` : ''}{v.duration ? ` · ${duration(v.duration)}` : ''}</div>{/if}
           <div class="muted small">{line(v)}</div>
           {#if v.state === 'fetching' && v.progress?.total_bytes}<div class="progress" role="progressbar" aria-label="Fetched" aria-valuenow={Math.round(pct(v.progress.done_bytes, v.progress.total_bytes))} aria-valuemin="0" aria-valuemax="100"><i style="width:{pct(v.progress.done_bytes, v.progress.total_bytes)}%"></i></div>{/if}

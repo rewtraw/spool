@@ -413,6 +413,8 @@ fn api_routes() -> Router<App> {
         .route("/api/videos/{id}", axum::routing::delete(remove_video))
         .route("/api/videos/{id}/retry", post(retry_video))
         .route("/api/channels/{id}/follow", post(follow_channel))
+        .route("/api/channels/{id}/private", post(private_channel))
+        .route("/api/episodes/{id}/private", post(private_video))
         .route("/api/lists", get(lists).post(add_list))
         .route("/api/lists/{id}", axum::routing::patch(change_list).delete(remove_list))
         .route("/api/lists/{id}/read", post(read_list))

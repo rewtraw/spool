@@ -40,7 +40,8 @@ pub(super) async fn activity(State(app): State<App>) -> R<Value> {
     // Work Spool finished that was not a download: compact versions made and titles moved.
     let done: Vec<Value> = app
         .db
-        .history(None, 400)?
+        .history(None, 400)
+        .map(|rows| app.history_shown(rows))?
         .into_iter()
         .filter(|h| crate::models::history_kind(&h.kind).is_some_and(|k| k.work))
         .take(25)
@@ -74,7 +75,7 @@ pub(super) async fn activity(State(app): State<App>) -> R<Value> {
     let videos: Vec<Value> = app
         .videos_all()?
         .into_iter()
-        .filter(|v| matches!(v.state, crate::videos::State::Queued | crate::videos::State::Fetching | crate::videos::State::Filing))
+        .filter(|v| !v.private && matches!(v.state, crate::videos::State::Queued | crate::videos::State::Fetching | crate::videos::State::Filing))
         .map(|v| json!({"id": v.id, "title": if v.title.is_empty() { v.url.clone() } else { v.title.clone() }, "channel": v.channel, "site": crate::videos::site_name(&v.site), "state": v.state, "progress": progress.get(&v.id)}))
         .collect();
     Ok(Json(json!({"items": rows, "downloads": downloads, "videos": videos, "paused": app.engine.is_paused(), "speed_limit": app.settings.speed_limit(), "finished": {"count": finished, "bytes": finished_bytes}, "moves": app.moves_shown(), "compact": app.compacts_shown(), "playing": app.playing_now(), "done": done})))
@@ -151,7 +152,7 @@ pub(super) async fn job_remove(State(app): State<App>, Path(id): Path<String>) -
 
 pub(super) async fn history(State(app): State<App>, Query(q): Query<HashMap<String, String>>) -> R<Value> {
     let titles: HashMap<i64, String> = app.db.titles(None)?.into_iter().map(|t| (t.id, t.title)).collect();
-    let rows = app.db.history(q.get("title_id").and_then(|t| t.parse().ok()), q.get("limit").and_then(|l| l.parse().ok()).unwrap_or(200))?;
+    let rows = app.history_shown(app.db.history(q.get("title_id").and_then(|t| t.parse().ok()), q.get("limit").and_then(|l| l.parse().ok()).unwrap_or(200))?);
     Ok(Json(json!(rows.into_iter().map(|h| json!({"id": h.id, "ts": h.ts, "kind": h.kind, "label": h.label, "tone": h.tone, "title_id": h.title_id, "title": h.title_id.and_then(|i| titles.get(&i).cloned()), "data": h.data})).collect::<Vec<_>>())))
 }
 

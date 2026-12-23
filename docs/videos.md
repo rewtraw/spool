@@ -30,6 +30,23 @@ A link to a channel, an account or a playlist brings its 10 newest videos, all o
 
 Following works best for YouTube. X and Instagram list an account's posts only to someone signed in, and change how they do it often; a single post from either is fetched without trouble.
 
+### Private videos
+
+Tick **Private** when pasting a link, and the video is kept to yourself. A private video is:
+
+- never offered to Infuse or any other player;
+- not tracked as watched;
+- left out of the Activity page and its history;
+- not shown to anyone who doesn't manage Spool, anywhere in the web app, including the search of what is said.
+
+Those who manage Spool find it in the Library under **Channels → Hidden**.
+
+A link to a channel or playlist pasted with Private ticked makes the whole channel private, along with everything it brings later. On a channel's page, **Private, with every video in it** does the same for a channel already here, and **Hide** and **Unhide** on each video change just that one. A video already here becomes private if its link is pasted again with Private ticked.
+
+A channel whose videos are all private is hidden as a whole. One with some private videos stays in the Library with the rest, and also shows under Hidden.
+
+The files are kept in the videos folder like any other. Spool doesn't control what another program does with that folder, so a Plex library set to read it would still list them.
+
 ### Signing in
 
 Instagram, and some posts on X, are shown only to someone signed in. Under **Discover → Videos → Signing in to sites**, name a browser on the machine Spool runs on (`safari`, `chrome`, `firefox`) to borrow its sign-in, after signing in to the site there, or give the full path of a cookies.txt file exported from a browser.
@@ -40,7 +57,7 @@ Instagram, and some posts on X, are shown only to someone signed in. Under **Dis
 - **ffmpeg**, to join a video's picture and sound, and **deno** or **node**, which yt-dlp needs to read YouTube. Spool runs yt-dlp with a search path that includes Homebrew's folders, so a service started by the system finds them.
 - **A videos folder**, set on a location under Settings → Storage, on a location Spool may change.
 
-Two videos are fetched at a time, into `spool-videos` beside the downloads folder, and filed through the same journal as a film, so a restart part-way through finishes the filing. Each one shows on the Activity page while it comes.
+Two videos are fetched at a time, into `spool-videos` beside the downloads folder, and filed through the same journal as a film, so a restart part-way through finishes the filing. Each one shows on the Activity page while it comes, unless it is private.
 
 ## Lists that add themselves
 
@@ -54,7 +71,7 @@ Letterboxd has no API for this, so Spool reads its pages, one a second: each pag
 
 | Tool | What it does |
 | --- | --- |
-| `get_video` | Fetch a video by its link, or a channel's newest, all or none, and follow it. |
+| `get_video` | Fetch a video by its link, or a channel's newest, all or none, and follow it; `private` keeps it to yourself. |
 | `videos` | What is being fetched and how far it has got, what failed and why, and the channels. |
 | `follow_channel` | Follow a channel, or stop. |
 | `lists`, `follow_list` | The Letterboxd lists followed, and following another. |

@@ -51,6 +51,8 @@ pub struct Channel {
     pub checked_at: i64,
     /// Videos it had when it was first followed, which were not asked for.
     pub skip: Vec<String>,
+    /// Private, with every video in it, those it posts later too: see [`private`].
+    pub private: bool,
 }
 
 /// One video on its site, kept on the episode that is it.
@@ -60,6 +62,22 @@ pub struct VideoRef {
     pub site: String,
     pub id: String,
     pub url: String,
+    /// Private: see [`private`].
+    pub private: bool,
+}
+
+/// Whether a channel's video is private: the video was made so, or its channel was. A
+/// private video is not offered to players, what is watched of it is not kept, it is left out
+/// of the activity and its history, and the web app shows it only to those who manage Spool,
+/// under Hidden.
+pub fn private(t: &Title, e: &Episode) -> bool {
+    t.channel.as_ref().is_some_and(|c| c.private) || e.video.as_ref().is_some_and(|v| v.private)
+}
+
+/// Whether a channel is kept out of sight as a whole: it is private, or it has videos and
+/// every one of them is. `videos` is how many it has and how many of those are private.
+pub fn hidden(t: &Title, videos: (u32, u32)) -> bool {
+    t.channel.as_ref().is_some_and(|c| c.private) || (t.channel.is_some() && videos.0 > 0 && videos.0 == videos.1)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,6 +124,8 @@ pub struct Video {
     /// Which of the videos at `url` it is, counting from 1, when the link holds several: a post
     /// on X with more than one video.
     pub item: Option<u32>,
+    /// Asked for as private, or for a private channel: filed so, and left out of the history.
+    pub private: bool,
     pub error: String,
     pub added_at: i64,
     pub updated_at: i64,
@@ -313,6 +333,12 @@ impl App {
     /// Put a video in line to be fetched, unless it is here or in line already. Says whether it was.
     fn queue(&self, draft: Video) -> Result<bool> {
         if self.known(&draft.site, &draft.video_id)? {
+            // Asked for as private once it is here: it is made so.
+            if draft.private {
+                if let Some(e) = self.channel_episode(&draft.site, &draft.video_id)?.filter(|e| e.video.as_ref().is_some_and(|v| !v.private)) {
+                    self.video_private(e.id, true)?;
+                }
+            }
             return Ok(false);
         }
         let existing = self.video_by_key(&draft.key())?;
@@ -327,6 +353,7 @@ impl App {
         v.duration = draft.duration.or(v.duration);
         v.error.clear();
         v.item = draft.item;
+        v.private = draft.private;
         match existing {
             // One that failed is asked for again only if nothing else has asked for it since.
             Some(_) => {
@@ -350,8 +377,9 @@ impl App {
     }
 
     /// Ask for what a link is: one video, or a channel, an account or a playlist, from which
-    /// `take` says what to bring. `follow` keeps bringing what a channel posts.
-    pub async fn videos_add(&self, url: &str, take: Take, follow: bool) -> Result<Added> {
+    /// `take` says what to bring. `follow` keeps bringing what a channel posts. `private` makes
+    /// the video private, or for a channel, the channel and all it brings.
+    pub async fn videos_add(&self, url: &str, take: Take, follow: bool, private: bool) -> Result<Added> {
         let url = url.trim();
         // A link out on the internet: yt-dlp is not sent to machines in this network.
         let parsed = reqwest::Url::parse(url).map_err(|_| anyhow!("that is not a link: it should start with https://"))?;
@@ -373,11 +401,12 @@ impl App {
                 let site = site_of(&info.extractor_key);
                 let (_, channel, _) = info.poster();
                 let link = if info.webpage_url.is_empty() { url.to_string() } else { info.webpage_url.clone() };
-                let fresh = self.queue(Video { url: link, site: site.clone(), video_id: info.id.clone(), title: info.title.clone(), channel, day: info.day(), duration: info.duration, ..Default::default() })?;
+                let private = private || self.channel_of(&site, &info.poster().0)?.is_some_and(|t| t.channel.is_some_and(|c| c.private));
+                let fresh = self.queue(Video { url: link, site: site.clone(), video_id: info.id.clone(), title: info.title.clone(), channel, day: info.day(), duration: info.duration, private, ..Default::default() })?;
                 let mut out = Added { what: "video".into(), name: info.title.clone(), added: fresh as usize, already: !fresh as usize, ..Default::default() };
                 if follow {
                     let _filing = self.videos.filing.lock().await;
-                    out.title_id = Some(self.channel_title(&site, &info.poster(), None, true, &[])?);
+                    out.title_id = Some(self.channel_title(&site, &info.poster(), None, true, &[], false)?);
                 }
                 Ok(out)
             }
@@ -392,10 +421,11 @@ impl App {
                     Take::All => videos.iter().collect(),
                 };
                 let listing_url = if list.webpage_url.is_empty() { url.to_string() } else { list.webpage_url.clone() };
+                let private = private || self.channel_of(&site, &poster.0)?.is_some_and(|t| t.channel.is_some_and(|c| c.private));
                 for e in &chosen {
                     let (link, item) = entry_link(&site, &listing_url, e);
                     let day = e.upload_date.as_deref().filter(|d| d.len() == 8).map(|d| format!("{}-{}-{}", &d[..4], &d[4..6], &d[6..]));
-                    if self.queue(Video { url: link, item, site: site.clone(), video_id: e.id.clone(), title: e.title.clone().unwrap_or_default(), channel: poster.1.clone(), day, ..Default::default() })? {
+                    if self.queue(Video { url: link, item, site: site.clone(), video_id: e.id.clone(), title: e.title.clone().unwrap_or_default(), channel: poster.1.clone(), day, private, ..Default::default() })? {
                         out.added += 1;
                     } else {
                         out.already += 1;
@@ -403,9 +433,9 @@ impl App {
                 }
                 // What was there when it was followed and not asked for is never fetched by following.
                 let skip: Vec<String> = videos.iter().filter(|v| !chosen.iter().any(|c| c.id == v.id)).map(|v| v.id.clone()).collect();
-                if follow || !chosen.is_empty() {
+                if follow || private || !chosen.is_empty() {
                     let _filing = self.videos.filing.lock().await;
-                    let id = self.channel_title(&site, &(poster.0.clone(), poster.1.clone(), listing_url), list.avatar(), follow, &skip)?;
+                    let id = self.channel_title(&site, &(poster.0.clone(), poster.1.clone(), listing_url), list.avatar(), follow, &skip, private)?;
                     out.title_id = Some(id);
                 }
                 Ok(out)
@@ -414,12 +444,16 @@ impl App {
     }
 
     /// The title that holds a channel's videos, made if there is none yet. `follow` turns
-    /// following on; it is never turned off here.
-    fn channel_title(&self, site: &str, poster: &(String, String, String), avatar: Option<String>, follow: bool, skip: &[String]) -> Result<i64> {
+    /// following on, and `private` makes it private; neither is turned off here.
+    fn channel_title(&self, site: &str, poster: &(String, String, String), avatar: Option<String>, follow: bool, skip: &[String], private: bool) -> Result<i64> {
         let (id, name, url) = poster;
         if let Some(mut t) = self.channel_of(site, id)? {
             let c = t.channel.as_mut().expect("a channel's title");
             let mut changed = false;
+            if private && !c.private {
+                c.private = true;
+                changed = true;
+            }
             if follow && !c.follow {
                 c.follow = true;
                 c.skip = skip.to_vec();
@@ -462,7 +496,7 @@ impl App {
             network: Some(site_name(site)),
             poster: avatar,
             season_folder: true,
-            channel: Some(Channel { site: site.into(), id: id.clone(), url: url.clone(), follow, checked_at: if follow && skip.is_empty() { 0 } else { crate::db::now() }, skip: if follow { skip.to_vec() } else { vec![] } }),
+            channel: Some(Channel { site: site.into(), id: id.clone(), url: url.clone(), follow, checked_at: if follow && skip.is_empty() { 0 } else { crate::db::now() }, skip: if follow { skip.to_vec() } else { vec![] }, private }),
             ..Default::default()
         };
         let tid = self.db.save_title(&mut t)?;
@@ -490,6 +524,77 @@ impl App {
         self.db.save_title(&mut t)?;
         self.emit(crate::app::Event::Title { id: title_id });
         Ok(())
+    }
+
+    /// Make a channel private, with every video in it, or not.
+    pub fn channel_private(&self, title_id: i64, private: bool) -> Result<()> {
+        let mut t = self.db.title(title_id)?.ok_or_else(|| anyhow!("no such channel"))?;
+        let c = t.channel.as_mut().ok_or_else(|| anyhow!("{} is not a channel", t.title))?;
+        if c.private != private {
+            c.private = private;
+            self.db.save_title(&mut t)?;
+            self.emit(crate::app::Event::Title { id: title_id });
+        }
+        Ok(())
+    }
+
+    /// Make one of a channel's videos private, or not.
+    pub fn video_private(&self, episode_id: i64, private: bool) -> Result<()> {
+        let mut e = self.db.episode(episode_id)?.ok_or_else(|| anyhow!("no such video"))?;
+        let v = e.video.as_mut().ok_or_else(|| anyhow!("that is not a video from a site"))?;
+        if v.private != private {
+            v.private = private;
+            self.db.upsert_episode(&e)?;
+            self.emit(crate::app::Event::Title { id: e.title_id });
+        }
+        Ok(())
+    }
+
+    /// Per channel, how many videos it has and how many of them are private.
+    pub fn channel_videos(&self) -> Result<HashMap<i64, (u32, u32)>> {
+        self.db.with(|c| {
+            let mut s = c.prepare(
+                "SELECT e.title_id, COUNT(*), SUM(CASE WHEN json_extract(e.data, '$.video.private') THEN 1 ELSE 0 END) FROM episodes e
+                 WHERE e.file_id IS NOT NULL AND json_type(e.data, '$.video') = 'object' GROUP BY e.title_id",
+            )?;
+            let rows = s.query_map([], |r| Ok((r.get::<_, i64>(0)?, (r.get::<_, u32>(1)?, r.get::<_, u32>(2)?))))?;
+            rows.collect()
+        })
+    }
+
+    /// The files of private videos, and of every video in a private channel.
+    pub fn private_files(&self) -> Result<std::collections::HashSet<i64>> {
+        let channels: std::collections::HashSet<i64> = self.db.titles(Some(Kind::Series))?.iter().filter(|t| t.channel.as_ref().is_some_and(|c| c.private)).map(|t| t.id).collect();
+        self.db.with(|c| {
+            let mut s = c.prepare("SELECT title_id, file_id, COALESCE(json_extract(data, '$.video.private'), 0) FROM episodes WHERE file_id IS NOT NULL AND json_type(data, '$.video') = 'object'")?;
+            let rows = s.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, bool>(2)?)))?;
+            let mut out = std::collections::HashSet::new();
+            for row in rows {
+                let (title, file, private) = row?;
+                if private || channels.contains(&title) {
+                    out.insert(file);
+                }
+            }
+            Ok(out)
+        })
+    }
+
+    /// What is kept from the history: nothing of a private channel or a private video.
+    pub fn history_shown(&self, rows: Vec<crate::models::HistoryEntry>) -> Vec<crate::models::HistoryEntry> {
+        let titles = self.db.titles(Some(Kind::Series)).unwrap_or_default();
+        let channels: std::collections::HashSet<i64> = titles.iter().filter(|t| t.channel.as_ref().is_some_and(|c| c.private)).map(|t| t.id).collect();
+        let urls: std::collections::HashSet<String> = self
+            .db
+            .with(|c| {
+                let mut s = c.prepare("SELECT json_extract(data, '$.video.url') FROM episodes WHERE json_extract(data, '$.video.private')")?;
+                let rows = s.query_map([], |r| r.get::<_, Option<String>>(0))?;
+                rows.collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .unwrap_or_default()
+            .into_iter()
+            .flatten()
+            .collect();
+        rows.into_iter().filter(|h| !h.title_id.is_some_and(|t| channels.contains(&t)) && !h.data["url"].as_str().is_some_and(|u| urls.contains(u))).collect()
     }
 
     /// Try a video that failed again.
@@ -642,18 +747,24 @@ impl App {
             self.videos.stops.lock().remove(&id);
             return;
         }
+        // A private video, or one filed under a private channel, leaves no history.
+        let private = v.private || v.title_id.and_then(|t| self.db.title(t).ok().flatten()).is_some_and(|t| t.channel.is_some_and(|c| c.private));
         match result {
             Ok(()) => {
                 v.state = State::Done;
                 v.error.clear();
-                let _ = self.db.add_history(v.title_id, "video_filed", serde_json::json!({"video": v.title, "channel": v.channel, "url": v.url}));
+                if !private {
+                    let _ = self.db.add_history(v.title_id, "video_filed", serde_json::json!({"video": v.title, "channel": v.channel, "url": v.url}));
+                }
                 self.clear_staging(id);
             }
             Err(e) => {
                 v.state = State::Failed;
                 v.error = format!("{e:#}");
-                tracing::warn!(video = %v.url, error = %v.error, "a video could not be fetched");
-                let _ = self.db.add_history(v.title_id, "video_failed", serde_json::json!({"video": if v.title.is_empty() { &v.url } else { &v.title }, "channel": v.channel, "url": v.url, "error": v.error}));
+                if !private {
+                    tracing::warn!(video = %v.url, error = %v.error, "a video could not be fetched");
+                    let _ = self.db.add_history(v.title_id, "video_failed", serde_json::json!({"video": if v.title.is_empty() { &v.url } else { &v.title }, "channel": v.channel, "url": v.url, "error": v.error}));
+                }
             }
         }
         let _ = self.save_video(&mut v);
@@ -687,7 +798,7 @@ impl App {
         v.day = info.day();
         v.duration = info.duration;
         self.save_video(v)?;
-        let (title_id, episode_id) = self.file_video(&info, &dir, &languages).await?;
+        let (title_id, episode_id) = self.file_video(&info, &dir, &languages, v.private).await?;
         v.title_id = Some(title_id);
         v.episode_id = Some(episode_id);
         Ok(())
@@ -710,7 +821,7 @@ impl App {
 
     /// File a fetched video under its channel: the video through the import journal, its
     /// captions and picture beside it. Gives the channel's title and the video's episode.
-    async fn file_video(&self, info: &ytdlp::Info, dir: &Path, languages: &[String]) -> Result<(i64, i64)> {
+    async fn file_video(&self, info: &ytdlp::Info, dir: &Path, languages: &[String], private: bool) -> Result<(i64, i64)> {
         let site = site_of(&info.extractor_key);
         let poster = info.poster();
         let video = std::fs::read_dir(dir)?
@@ -721,7 +832,7 @@ impl App {
         let ext = video.extension().and_then(|e| e.to_str()).unwrap_or("mkv").to_string();
         // One filing at a time, and none into a channel being moved to another location.
         let _filing = self.videos.filing.lock().await;
-        let title_id = self.channel_title(&site, &poster, None, false, &[])?;
+        let title_id = self.channel_title(&site, &poster, None, false, &[], false)?;
         let turn = self.title_imports.lock().entry(title_id).or_default().clone();
         let _turn = turn.lock().await;
         let mut title = self.db.title(title_id)?.ok_or_else(|| anyhow!("the channel's title went"))?;
@@ -748,7 +859,9 @@ impl App {
         ep.overview = info.description.clone().unwrap_or_default();
         ep.air_date = Some(day.clone());
         ep.runtime = info.duration.map(|d| (d / 60.0).ceil() as u32).unwrap_or(0);
-        ep.video = Some(VideoRef { site: site.clone(), id: info.id.clone(), url: info.webpage_url.clone() });
+        // Private once is private still, when fetched again.
+        let private = private || ep.video.as_ref().is_some_and(|r| r.private);
+        ep.video = Some(VideoRef { site: site.clone(), id: info.id.clone(), url: info.webpage_url.clone(), private });
         let episode_id = self.db.upsert_episode(&ep)?;
         if !title.seasons.iter().any(|s| s.number == season) {
             title.seasons.push(SeasonInfo { number: season, monitored: true });
@@ -901,7 +1014,7 @@ impl App {
                             continue;
                         }
                         let (link, item) = entry_link(&c.site, &c.url, e);
-                        if self.queue(Video { url: link, item, site: c.site.clone(), video_id: e.id.clone(), title: e.title.clone().unwrap_or_default(), channel: t.title.clone(), ..Default::default() })? {
+                        if self.queue(Video { url: link, item, site: c.site.clone(), video_id: e.id.clone(), title: e.title.clone().unwrap_or_default(), channel: t.title.clone(), private: c.private, ..Default::default() })? {
                             added += 1;
                         }
                     }

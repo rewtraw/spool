@@ -106,7 +106,7 @@
     <aside class="side">
       <details open>
         <summary>Guides</summary>
-        <nav class="inner" aria-label="Guides"><a class="home" href="./">All guides</a><p>Start here</p><a href="getting-started.html">Getting started</a><a href="your-library.html">Your library</a><p>Using it</p><a href="locations.html">More than one place</a><a href="helper.html">A helper on the NAS</a><a href="players.html">On a television</a><a href="plex.html">Beside Plex</a><a href="collections.html">Collections and anime</a><a href="compact.html">Compact versions</a><a class="on" aria-current="page" href="videos.html">Videos and lists</a><a class="sub" href="#videos-by-their-links">Videos by their links</a><a class="sub" href="#lists-that-add-themselves">Lists that add themselves</a><a class="sub" href="#assistants">Assistants</a><a href="clips.html">Clips</a><a href="local-files.html">Files it recognises</a><a href="assistants.html">AI assistants</a><p>Reference</p><a href="api.html">The HTTP API</a><a href="architecture.html">How it is put together</a><a href="ideas.html">Ideas</a></nav>
+        <nav class="inner" aria-label="Guides"><a class="home" href="./">All guides</a><p>Start here</p><a href="getting-started.html">Getting started</a><a href="your-library.html">Your library</a><p>Using it</p><a href="locations.html">More than one place</a><a href="helper.html">A helper on the NAS</a><a href="players.html">On a television</a><a href="plex.html">Beside Plex</a><a href="collections.html">Collections and anime</a><a href="compact.html">Compact versions</a><a class="on" aria-current="page" href="videos.html">Videos and lists</a><a class="sub" href="#videos-by-their-links">Videos by their links</a><a class="sub" href="#lists-that-add-themselves">Lists that add themselves</a><a class="sub" href="#assistants">Assistants</a><a href="soulseek.html">Soulseek</a><a href="clips.html">Clips</a><a href="local-files.html">Files it recognises</a><a href="assistants.html">AI assistants</a><p>Reference</p><a href="api.html">The HTTP API</a><a href="architecture.html">How it is put together</a><a href="ideas.html">Ideas</a></nav>
       </details>
     </aside>
     <article>
@@ -129,6 +129,18 @@
 <h3 id="a-channel-an-account-or-a-playlist"><a href="#a-channel-an-account-or-a-playlist">A channel, an account or a playlist</a></h3>
 <p>A link to a channel, an account or a playlist brings its 10 newest videos, all of them, or none, as you choose. <strong>Follow</strong> keeps fetching what it posts: a followed channel is looked at every hour, and its new videos are fetched. What it had when it was followed and was not asked for is left alone. A channel can be followed or let go from its page, from the list of channels under Discover → Videos, or by an assistant.</p>
 <p>Following works best for YouTube. X and Instagram list an account&#39;s posts only to someone signed in, and change how they do it often; a single post from either is fetched without trouble.</p>
+<h3 id="private-videos"><a href="#private-videos">Private videos</a></h3>
+<p>Tick <strong>Private</strong> when pasting a link, and the video is kept to yourself. A private video is:</p>
+<ul>
+<li>never offered to Infuse or any other player;</li>
+<li>not tracked as watched;</li>
+<li>left out of the Activity page and its history;</li>
+<li>not shown to anyone who doesn&#39;t manage Spool, anywhere in the web app, including the search of what is said.</li>
+</ul>
+<p>Those who manage Spool find it in the Library under <strong>Channels → Hidden</strong>.</p>
+<p>A link to a channel or playlist pasted with Private ticked makes the whole channel private, along with everything it brings later. On a channel&#39;s page, <strong>Private, with every video in it</strong> does the same for a channel already here, and <strong>Hide</strong> and <strong>Unhide</strong> on each video change just that one. A video already here becomes private if its link is pasted again with Private ticked.</p>
+<p>A channel whose videos are all private is hidden as a whole. One with some private videos stays in the Library with the rest, and also shows under Hidden.</p>
+<p>The files are kept in the videos folder like any other. Spool doesn&#39;t control what another program does with that folder, so a Plex library set to read it would still list them.</p>
 <h3 id="signing-in"><a href="#signing-in">Signing in</a></h3>
 <p>Instagram, and some posts on X, are shown only to someone signed in. Under <strong>Discover → Videos → Signing in to sites</strong>, name a browser on the machine Spool runs on (<code>safari</code>, <code>chrome</code>, <code>firefox</code>) to borrow its sign-in, after signing in to the site there, or give the full path of a cookies.txt file exported from a browser.</p>
 <h3 id="what-it-needs"><a href="#what-it-needs">What it needs</a></h3>
@@ -137,7 +149,7 @@
 <li><strong>ffmpeg</strong>, to join a video&#39;s picture and sound, and <strong>deno</strong> or <strong>node</strong>, which yt-dlp needs to read YouTube. Spool runs yt-dlp with a search path that includes Homebrew&#39;s folders, so a service started by the system finds them.</li>
 <li><strong>A videos folder</strong>, set on a location under Settings → Storage, on a location Spool may change.</li>
 </ul>
-<p>Two videos are fetched at a time, into <code>spool-videos</code> beside the downloads folder, and filed through the same journal as a film, so a restart part-way through finishes the filing. Each one shows on the Activity page while it comes.</p>
+<p>Two videos are fetched at a time, into <code>spool-videos</code> beside the downloads folder, and filed through the same journal as a film, so a restart part-way through finishes the filing. Each one shows on the Activity page while it comes, unless it is private.</p>
 <h2 id="lists-that-add-themselves"><a href="#lists-that-add-themselves">Lists that add themselves</a></h2>
 <p>Paste a Letterboxd list under <strong>Discover → Lists</strong>: a critic&#39;s list, a festival&#39;s, the Criterion Collection, &quot;1001 Movies You Must See&quot;, anyone&#39;s watchlist. Every film on it the library lacks is added with the profile you choose, and looked for. The list is read again every six hours, and films put on it since are added.</p>
 <p>A film added from a list and later removed from the library is not added again. Films the list has that TMDB lists as series are left out, as are the few Letterboxd cannot tie to TMDB; the list says how many.</p>
@@ -152,7 +164,7 @@
 </thead>
 <tbody><tr>
 <td><code>get_video</code></td>
-<td>Fetch a video by its link, or a channel&#39;s newest, all or none, and follow it.</td>
+<td>Fetch a video by its link, or a channel&#39;s newest, all or none, and follow it; <code>private</code> keeps it to yourself.</td>
 </tr>
 <tr>
 <td><code>videos</code></td>
@@ -167,7 +179,7 @@
 <td>The Letterboxd lists followed, and following another.</td>
 </tr>
 </tbody></table></div>
-<nav class="around" aria-label="Other guides"><a class="prev" href="compact.html"><span>Before</span>Compact versions</a><a class="next" href="clips.html"><span>Next</span>Clips</a></nav>
+<nav class="around" aria-label="Other guides"><a class="prev" href="compact.html"><span>Before</span>Compact versions</a><a class="next" href="soulseek.html"><span>Next</span>Soulseek</a></nav>
     </article>
   </div>
   <footer>

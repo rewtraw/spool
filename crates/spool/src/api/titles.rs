@@ -41,6 +41,7 @@ pub(super) fn listed(app: &App, only: Option<&HashSet<i64>>) -> anyhow::Result<V
     let (files, eps, profiles, active) = (app.db.file_counts()?, app.db.episode_counts()?, app.db.profiles()?, app.db.active_acquisitions()?);
     let places = app.placement();
     let compact = app.db.compact_counts()?;
+    let videos = app.channel_videos()?;
     let titles = match only {
         // A few are quicker fetched one by one than read with everything else.
         Some(ids) if ids.len() <= 20 => {
@@ -65,6 +66,7 @@ pub(super) fn listed(app: &App, only: Option<&HashSet<i64>>) -> anyhow::Result<V
                 v["compact_count"] = json!(n);
                 v["compact_bytes"] = json!(bytes);
             }
+            private_counts(t, &videos, &mut v);
             if let Some(o) = v.as_object_mut() {
                 for k in ["overview", "alt_titles", "alt_years", "genres", "seasons", "fanart", "path", "studio", "network", "last_search_at", "last_refresh_at", "people", "tagline", "collection", "details_at", "local"] {
                     o.remove(k);
@@ -78,6 +80,29 @@ pub(super) fn listed(app: &App, only: Option<&HashSet<i64>>) -> anyhow::Result<V
         .collect())
 }
 
+/// For a channel, how many of its videos are private, and whether it is hidden as a whole.
+fn private_counts(t: &Title, videos: &HashMap<i64, (u32, u32)>, v: &mut Value) {
+    if t.channel.is_some() {
+        let n = videos.get(&t.id).copied().unwrap_or((0, 0));
+        v["private_videos"] = json!(n.1);
+        v["hidden"] = json!(crate::videos::hidden(t, n));
+    }
+}
+
+/// Take out of a title list what someone who does not manage Spool is not shown: channels
+/// kept out of sight.
+fn for_viewer(who: Who, mut titles: Vec<Value>) -> Vec<Value> {
+    if !who.manages {
+        titles.retain(|v| v["hidden"].as_bool() != Some(true));
+        for v in &mut titles {
+            if let Some(o) = v.as_object_mut() {
+                o.remove("private_videos");
+            }
+        }
+    }
+    titles
+}
+
 /// What a row in the title list is made from. Watched state is not part of it.
 pub(super) const LISTED: &[&str] = &["title", "episode", "file", "activity", "watched_movie", "watched_episode"];
 
@@ -88,7 +113,7 @@ pub(super) async fn list_titles(State(app): State<App>, who: Option<axum::Extens
     let who = Who::of(who);
     // Each with where the person asking stands with it.
     let marked = |only: Option<&HashSet<i64>>| -> anyhow::Result<Vec<Value>> {
-        let mut titles = listed(&app, only)?;
+        let mut titles = for_viewer(who, listed(&app, only)?);
         super::watched::mark_list(&app, who, &mut titles)?;
         Ok(titles)
     };
@@ -179,6 +204,15 @@ pub(super) async fn get_title(State(app): State<App>, who: Option<axum::Extensio
     let t = app.db.title(id)?.ok_or_else(|| not_found("title"))?;
     let (files, eps, profiles, active) = (app.db.file_counts()?, app.db.episode_counts()?, app.db.profiles()?, app.db.active_acquisitions()?);
     let mut v = summarize(&t, &files, &eps, &profiles, &active, &app.placement());
+    private_counts(&t, &app.channel_videos()?, &mut v);
+    if !who.manages && v["hidden"].as_bool() == Some(true) {
+        return Err(not_found("title"));
+    }
+    // Private videos, and their files, are not there for someone who does not manage Spool.
+    let unseen: HashSet<i64> = match who.manages {
+        true => HashSet::new(),
+        false => app.db.episodes(id)?.iter().filter(|e| crate::videos::private(&t, e)).filter_map(|e| e.file_id).collect(),
+    };
     // Being moved to another location, or waiting its turn, with how far the move has got.
     if app.moving(id) {
         v["moving"] = json!(true);
@@ -186,13 +220,14 @@ pub(super) async fn get_title(State(app): State<App>, who: Option<axum::Extensio
         v["move"] = json!(moves.now.clone().filter(|m| m.title_id == id));
         v["move_waiting"] = json!(moves.queue.iter().any(|m| m.0 == id));
     }
-    v["episodes"] = json!(app.db.episodes(id)?);
+    v["episodes"] = json!(app.db.episodes(id)?.into_iter().filter(|e| who.manages || !crate::videos::private(&t, e)).collect::<Vec<_>>());
     // Each file with the place it is on, when it is a copy kept elsewhere than the title's own folder.
     let places = app.placement();
     v["files"] = json!(app
         .db
         .files(id)?
         .into_iter()
+        .filter(|f| !unseen.contains(&f.id))
         .map(|f| {
             let place = f.base.as_deref().and_then(|b| places.of(b)).map(|p| json!({"name": p.0.name, "online": p.1}));
             let mut row = serde_json::to_value(&f).unwrap_or(Value::Null);
@@ -228,7 +263,7 @@ pub(super) async fn get_title(State(app): State<App>, who: Option<axum::Extensio
                 v["play"] = json!({"port": port, "path": app.play_path(file)});
             }
         } else if !sources.is_empty() {
-            let files: serde_json::Map<String, Value> = sources.iter().map(|f| (f.id.to_string(), json!(app.play_path(f)))).collect();
+            let files: serde_json::Map<String, Value> = sources.iter().filter(|f| !unseen.contains(&f.id)).map(|f| (f.id.to_string(), json!(app.play_path(f)))).collect();
             v["play"] = json!({"port": port, "files": files});
         }
     }
@@ -237,7 +272,7 @@ pub(super) async fn get_title(State(app): State<App>, who: Option<axum::Extensio
     // downloaded and from where.
     if !who.manages {
         if let Some(o) = v.as_object_mut() {
-            for k in ["decisions", "history", "acquisitions", "saved"] {
+            for k in ["decisions", "history", "acquisitions", "saved", "private_videos"] {
                 o.remove(k);
             }
         }

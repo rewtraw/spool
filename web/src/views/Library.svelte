@@ -157,7 +157,12 @@
       ...((app.me ? [['unwatched', 'Not watched'], ['watching', 'Part-way through'], ['watched', 'Watched']] : []) as [string, string][]),
       ...((app.manages ? [['monitored', 'Monitored'], ['unmonitored', 'Not monitored']] : []) as [string, string][]),
     ],
-    channels: [['all', 'Everything'], ...((app.me ? [['unwatched', 'Not watched'], ['watching', 'Part-way through'], ['watched', 'Watched']] : []) as [string, string][])],
+    channels: [
+      ['all', 'Everything'],
+      ...((app.me ? [['unwatched', 'Not watched'], ['watching', 'Part-way through'], ['watched', 'Watched']] : []) as [string, string][]),
+      // Private channels and videos: kept from players, the activity and its history, and from everywhere else here.
+      ...((app.manages ? [['hidden', 'Hidden']] : []) as [string, string][]),
+    ],
     music: [['all', 'Everything'], ['have', 'In the music folder'], ['wanted', 'Wanted, not here yet'], ['lossless', 'Lossless'], ['lossy', 'Lossy']],
     books: [['all', 'Everything'], ['have', 'Got'], ['wanted', 'Wanted, not here yet'], ['choose', 'Waiting for a choice']],
   });
@@ -177,6 +182,10 @@
   function passes(i: Item): boolean {
     const t = i.t;
     if (t) {
+      // A private channel, or one of only private videos, is shown under Hidden alone, which
+      // also has every channel with a private video.
+      if (show === 'hidden') return !!t.channel && (!!t.hidden || (t.private_videos ?? 0) > 0);
+      if (t.hidden) return false;
       if (scope === 'video' && (kind === 'anime' ? !isAnime(t) : kind !== 'all' && t.kind !== kind)) return false;
       if (atPlace && !onPlace(t, atPlace)) return false;
       // Someone who only watches is shown what there is to watch.
@@ -353,8 +362,9 @@
   const seenAnywhere = $derived(app.manages ? app.titles : app.titles.filter(have));
   const counts = $derived({
     video: seen.filter((t) => !t.channel).length,
-    channels: seenAnywhere.filter((t) => !!t.channel).length,
-    channelsHere: seen.filter((t) => !!t.channel).length,
+    channels: seenAnywhere.filter((t) => !!t.channel && !t.hidden).length,
+    channelsHere: seen.filter((t) => !!t.channel && !t.hidden).length,
+    hidden: seenAnywhere.filter((t) => !!t.channel && (t.hidden || (t.private_videos ?? 0) > 0)).length,
     movie: seen.filter((t) => t.kind === 'movie').length,
     series: seen.filter((t) => t.kind === 'series' && !t.channel).length,
     anime: seen.filter(isAnime).length,
@@ -363,7 +373,7 @@
   });
   const scopes = $derived(
     ([['all', 'Everything', counts.video + counts.channelsHere + counts.music + (kept ? 0 : counts.books)], ['video', 'Film & TV', counts.video], ['channels', 'Channels', counts.channels], ['music', 'Music', counts.music], ['books', 'Books', counts.books]] as [Scope, string, number][]).filter(
-      ([k, , n]) => (k !== 'books' || app.manages) && (k !== 'channels' || n > 0),
+      ([k, , n]) => (k !== 'books' || app.manages) && (k !== 'channels' || n > 0 || counts.hidden > 0),
     ),
   );
   // How much room what is here takes, by kind, keeping to the location where the tab does.
