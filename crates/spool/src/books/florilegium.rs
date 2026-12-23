@@ -350,7 +350,7 @@ impl App {
     /// here or let go of here, is wanted as an EPUB. Says what came of it, or nothing.
     pub async fn florilegium_sync(&self) -> Result<String> {
         let g = self.settings.general();
-        if g.books.florilegium_url.is_empty() {
+        if g.books.florilegium_url.is_empty() || !self.gets_epubs() {
             return Ok(String::new());
         }
         let Some(shelf) = self.florilegium_shelf(Wait::Yes).await else {

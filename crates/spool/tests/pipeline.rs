@@ -5667,7 +5667,7 @@ async fn settings_change_only_what_is_sent_and_keep_their_secrets() {
     assert!(status == 400 && said.to_string().contains("TMDB does not know that key"), "{status} {said}");
     let (status, said) = call(&api, "PATCH", "/api/settings", json!({"tmdb_api_key": "eyJhbGciOiJIUzI1NiJ9"})).await;
     assert!(status == 400 && said.to_string().contains("the shorter one"), "{status} {said}");
-    let (status, _) = call(&api, "PATCH", "/api/settings", json!({"tmdb_api_key": " secret-one ", "books": {"annas_key": "secret-two"}})).await;
+    let (status, _) = call(&api, "PATCH", "/api/settings", json!({"tmdb_api_key": " secret-one ", "books": {"florilegium_token": "secret-two"}})).await;
     assert_eq!(status, 200);
     // Two pages saving at once each keep what the other changed.
     let (a, b) = tokio::join!(call(&api, "PATCH", "/api/settings", json!({"min_free_gb": 33})), call(&api, "PATCH", "/api/settings", json!({"books": {"languages": "en, fr"}})));
@@ -5675,11 +5675,11 @@ async fn settings_change_only_what_is_sent_and_keep_their_secrets() {
     let (_, g) = call(&api, "GET", "/api/settings", Value::Null).await;
     assert_eq!((g["min_free_gb"].as_u64(), g["books"]["languages"].as_str()), (Some(33), Some("en, fr")));
     // Secrets come back blank, with whether they are set, and a blank one sent back keeps them.
-    assert_eq!((g["tmdb_api_key"].as_str(), g["secrets"]["tmdb_api_key"].as_bool(), g["secrets"]["books.annas_key"].as_bool()), (Some(""), Some(true), Some(true)));
+    assert_eq!((g["tmdb_api_key"].as_str(), g["secrets"]["tmdb_api_key"].as_bool(), g["secrets"]["books.florilegium_token"].as_bool()), (Some(""), Some(true), Some(true)));
     assert!(g.get("api_key").is_none() && g.get("mcp_read_key").is_none(), "the keys that let programs in are not settings");
     assert_eq!(call(&api, "PATCH", "/api/settings", g.clone()).await.0, 200, "what was read can be sent back whole");
     let s = w.app.settings.general();
-    assert_eq!((s.tmdb_api_key.as_str(), s.books.annas_key.as_str()), ("secret-one", "secret-two"));
+    assert_eq!((s.tmdb_api_key.as_str(), s.books.florilegium_token.as_str()), ("secret-one", "secret-two"));
     // Null clears one.
     assert_eq!(call(&api, "PATCH", "/api/settings", json!({"tmdb_api_key": null})).await.0, 200);
     assert!(w.app.settings.general().tmdb_api_key.is_empty());
@@ -5889,4 +5889,161 @@ async fn a_folder_that_is_not_there_is_refused_and_a_new_spool_has_profiles() {
     assert_eq!(all.len(), 6);
     let named = |id: i64| all.iter().find(|p| p.id == id).map(|p| (p.name.as_str(), p.kind.as_str()));
     assert_eq!((named(g.default_movie_profile), named(g.default_series_profile)), (Some(("Balanced", "movie")), Some(("Balanced", "tv"))));
+}
+
+async fn wait_until(is: impl Fn() -> bool) -> bool {
+    for _ in 0..200 {
+        if is() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    false
+}
+
+/// A module as one built outside Spool would be: it has two settings, lists one book, and
+/// shares one album.
+struct Peers {
+    synced: Arc<std::sync::atomic::AtomicUsize>,
+    folder: PathBuf,
+    pdf: Vec<u8>,
+    md5: String,
+}
+
+const PEERS_ALBUM: &str = "music\\Can - Tago Mago (1971) [FLAC]";
+
+#[async_trait::async_trait]
+impl spool::modules::Module for Peers {
+    fn id(&self) -> &'static str {
+        "peers"
+    }
+    fn name(&self) -> &'static str {
+        "Peers"
+    }
+    fn fields(&self) -> Vec<spool::modules::Field> {
+        use spool::modules::Field;
+        vec![Field::text("user", "User", ""), Field::secret("password", "Password", ""), Field::number("port", "Port", "", 99)]
+    }
+    fn carry_over(&self, saved: &serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
+        saved["old_peers"].as_object().cloned().unwrap_or_default()
+    }
+    fn sync(&self, _app: &App) {
+        self.synced.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+    fn tasks(&self) -> Vec<spool::modules::Task> {
+        vec![spool::modules::Task { name: "peers_list", label: "List", hint: "", every_minutes: 60 }]
+    }
+    async fn run(&self, _app: &App, _task: &str, asked: bool) -> anyhow::Result<String> {
+        Ok(if asked { "listed because asked".into() } else { "listed".into() })
+    }
+    fn albums(&self) -> Option<&dyn spool::modules::AlbumSource> {
+        Some(self)
+    }
+    fn books(&self) -> Option<&dyn spool::modules::BookSource> {
+        Some(self)
+    }
+}
+
+#[async_trait::async_trait]
+impl spool::modules::AlbumSource for Peers {
+    fn ready(&self) -> bool {
+        true
+    }
+    async fn look(&self, _app: &App, h: &mut spool::hunt::Hunt, look: spool::modules::Look<'_>) -> spool::modules::Looked {
+        let files = (1..=2).map(|n| (spool::modules::FileEntry { path: format!("{PEERS_ALBUM}\\0{n}.flac"), size: 30 << 20, ..Default::default() }, format!("0{n}.flac"))).collect();
+        let f = spool::modules::Folder { user: "someone".into(), path: PEERS_ALBUM.into(), files, ..Default::default() };
+        if (look.grade)(&f).is_none() {
+            return spool::modules::Looked::Nothing("would not do".into());
+        }
+        h.state = spool::hunt::HuntState::Downloading;
+        h.job_id = Some("peers:1".into());
+        spool::modules::Looked::Started(f)
+    }
+    fn follow(&self, _app: &App, _job: &str) -> spool::hunt::Followed {
+        spool::hunt::Followed::Going
+    }
+    fn drop_job(&self, _app: &App, _job: &str) {
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+    fn progress(&self, job: &str) -> Option<serde_json::Value> {
+        (job == "peers:1").then(|| serde_json::json!({"got": 1, "size": 2}))
+    }
+}
+
+#[async_trait::async_trait]
+impl spool::modules::BookSource for Peers {
+    fn lists(&self) -> bool {
+        true
+    }
+    fn find(&self, ask: &spool::modules::Ask) -> anyhow::Result<Option<Vec<spool::books::Candidate>>> {
+        assert_eq!((ask.title, ask.author), ("Arktos", "Joscelyn Godwin"));
+        Ok(Some(vec![spool::books::Candidate { md5: self.md5.clone(), title: "Arktos".into(), author: "Joscelyn Godwin".into(), score: 0.95, by_id: true, format: "pdf".into(), ..Default::default() }]))
+    }
+    async fn fetch(&self, _app: &App, _b: &spool::books::Book, _c: &spool::books::Candidate, dest: &Path) -> Result<String, spool::modules::Refused> {
+        std::fs::write(dest, &self.pdf).map_err(|e| spool::modules::Refused { file_at_fault: false, why: e.to_string() })?;
+        Ok("a peer".into())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_module_brings_its_settings_its_tasks_albums_and_books() {
+    use serde_json::{json, Value};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    std::fs::create_dir_all(root.join("Music")).unwrap();
+    std::fs::create_dir_all(root.join("receiving")).unwrap();
+    let db = Db::open(&root.join("data/spool.db")).unwrap();
+    db.set_setting("general", &json!({"old_peers": {"password": "kept"}, "modules": {"gone": {"key": "still here"}}, "locations": [{"id": 0, "music_root": root.join("Music")}]})).unwrap();
+    let pdf = b"%PDF-1.4 a book".to_vec();
+    std::fs::write(root.join("a.pdf"), &pdf).unwrap();
+    let md5 = spool::books::file_md5(&root.join("a.pdf")).await.unwrap();
+    let synced: Arc<std::sync::atomic::AtomicUsize> = Default::default();
+    let peers = Peers { synced: synced.clone(), folder: root.join("receiving"), pdf: pdf.clone(), md5 };
+    let app = App::start_with_modules(&root.join("data"), db, None, spool::modules::Modules::new(vec![Box::new(peers)])).await.unwrap();
+    let key = app.settings.access().api_key;
+    let api = spool::api::router(app.clone());
+    let by = Some(("x-api-key", key.as_str()));
+
+    // Its settings: carried over, shown but for the secret, changed one at a time.
+    let (_, g) = call_as(&api, by, "GET", "/api/settings", Value::Null).await;
+    assert_eq!((&g["modules"]["peers"], g["secrets"]["modules.peers.password"].as_bool()), (&json!({"user": "", "password": "", "port": 99}), Some(true)), "{g}");
+    assert_eq!(call_as(&api, by, "PATCH", "/api/settings", json!({"modules": {"peers": {"user": "me", "password": ""}}})).await.0, 200);
+    assert_eq!(app.module_settings("peers"), json!({"user": "me", "password": "kept", "port": 99}));
+    assert_eq!(synced.load(std::sync::atomic::Ordering::SeqCst), 1, "and it is told");
+    assert_eq!(call_as(&api, by, "PATCH", "/api/settings", json!({"modules": {"peers": {"colour": "red"}}})).await.0, 400);
+    assert_eq!(app.settings.general().modules["gone"], json!({"key": "still here"}), "one this Spool has not got is left alone");
+
+    // Its task: by the clock, and because someone asked.
+    assert_eq!(app.run_task("peers_list").await, "listed");
+    assert_eq!(call_as(&api, by, "POST", "/api/modules/peers/peers_list", Value::Null).await.0, 200);
+    assert!(wait_until(|| app.tasks.lock().get("peers_list").is_some_and(|t| t.last_message == "listed because asked")).await);
+    assert_eq!(call_as(&api, by, "POST", "/api/modules/peers/rss", Value::Null).await.0, 404);
+
+    // A book it lists is fetched, checked and kept.
+    let mut b = spool::books::Book { ol_work: "OL1W".into(), title: "Arktos".into(), authors: vec!["Joscelyn Godwin".into()], epub: true, ..Default::default() };
+    app.db.save_book(&mut b).unwrap();
+    app.advance_book(b.id).await.unwrap();
+    let got = app.db.book(b.id).unwrap().unwrap();
+    assert_eq!((got.state, std::fs::read(app.books.files_dir().join(&got.file)).unwrap()), (spool::books::BookState::Have, pdf), "{}", got.note);
+
+    // An album no indexer has comes from it, and is dropped by it.
+    let mut w: spool::music::want::Want = serde_json::from_value(json!({"mbid": "m", "artist": "Can", "title": "Tago Mago", "tracks": [2, 2]})).unwrap();
+    app.db.save_music_want(&mut w).unwrap();
+    app.run_task("music_wants").await;
+    let (_, wants) = call_as(&api, by, "GET", "/api/music/wants", Value::Null).await;
+    let row = &wants["wants"][0];
+    assert_eq!((row["want"]["state"].as_str(), row["want"]["job_id"].as_str(), row["progress"]["size"].as_u64()), (Some("downloading"), Some("peers:1"), Some(2)), "{wants}");
+    app.remove_want(w.id).await.unwrap();
+    assert!(!root.join("receiving").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_a_module_books_are_audiobooks() {
+    use serde_json::{json, Value};
+    let w = World::new(Mode::Active).await;
+    let api = spool::api::router(w.app.clone());
+    assert_eq!(call(&api, "GET", "/api/modules", Value::Null).await.1, json!([]));
+    assert_eq!(call(&api, "GET", "/api/books", Value::Null).await.1["status"]["epubs"], false);
+    let (status, said) = call(&api, "POST", "/api/books", json!({"ol_work": "OL1W", "formats": ["epub"]})).await;
+    assert!(status >= 400 && said.to_string().contains("nowhere to get an EPUB"), "{status} {said}");
 }

@@ -1,26 +1,21 @@
-//! Books. A book is found in Open Library's catalogue and added by its work; Spool looks
-//! for an EPUB of it in the index of Anna's Archive it keeps (see [`index`] and [`dump`]),
-//! downloads it with a member's key (or, failing that, from where the archive says the file
-//! also is, or from Z-Library: see [`fallback`] and [`zlib`]), checks it is the book and can
-//! be read, keeps a copy,
-//! and hands it to Florilegium, where books are read. A book with no EPUB is got as a PDF,
-//! when one is clearly the book: Spool keeps the PDF, and Florilegium makes an EPUB of it,
-//! reading a scan with its own OCR, and adds that without asking for a review.
+//! Books. A book is found in Open Library's catalogue and added by its work, as an audiobook,
+//! an EPUB or both. An audiobook is looked for on the indexers (see [`audio`]). EPUBs come
+//! from modules (see [`crate::modules::BookSource`]), and without one only audiobooks are
+//! got: the module that lists books' files says which could be the book, each module in turn
+//! is asked for the file, and what comes is checked to be the book and readable, kept, and
+//! handed to Florilegium, where books are read. A book with no EPUB is got as a PDF, when one
+//! is clearly the book: Spool keeps the PDF, and Florilegium makes an EPUB of it, reading a
+//! scan with its own OCR, and adds that without asking for a review.
 //!
-//! A book goes Wanted → Fetching → Sending → Have. When the index offers files that could
+//! A book goes Wanted → Fetching → Sending → Have. When a source lists files that could
 //! be the book but none clearly is, it waits at Choose for someone to pick one. A file that
 //! turns out not to do is remembered and passed over, and the next likeliest tried.
 
-pub mod annas;
 pub mod audio;
-pub mod dump;
 pub mod epub;
-pub mod fallback;
 pub mod florilegium;
-pub mod index;
 pub mod openlibrary;
 pub mod text;
-pub mod zlib;
 
 use crate::app::App;
 use crate::db::{json, now, Db};
@@ -35,22 +30,16 @@ use std::path::PathBuf;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct BookSettings {
-    /// A member's secret key for Anna's Archive's download API.
-    pub annas_key: String,
-    /// Where Florilegium answers, such as `http://melchior:8790`; empty keeps books in Spool.
+    /// Where Florilegium answers, such as `http://florilegium:8790`; empty keeps books in Spool.
     pub florilegium_url: String,
     pub florilegium_token: String,
-    /// A Z-Library account, tried for a book that cannot be had any other way.
-    pub zlib_email: String,
-    pub zlib_password: String,
-    /// Languages books are read in, as codes: "en", or "en, el, grc, la". The index holds
-    /// these alone.
+    /// Languages books are read in, as codes: "en", or "en, el, grc, la".
     pub languages: String,
 }
 
 impl Default for BookSettings {
     fn default() -> Self {
-        BookSettings { annas_key: String::new(), florilegium_url: String::new(), florilegium_token: String::new(), zlib_email: String::new(), zlib_password: String::new(), languages: "en".into() }
+        BookSettings { florilegium_url: String::new(), florilegium_token: String::new(), languages: "en".into() }
     }
 }
 
@@ -67,7 +56,7 @@ impl BookSettings {
     }
 }
 
-/// A file of a book that Anna's Archive holds.
+/// A file of a book, as a module's source lists it.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Candidate {
@@ -86,10 +75,10 @@ pub struct Candidate {
     /// Chosen by a person, who is taken at their word: a translation's title need not match the
     /// original's.
     pub picked: bool,
-    /// Who published it and which edition it is, as far as Anna's Archive knows.
+    /// Who published it and which edition it is, as far as the source knows.
     pub publisher: String,
     pub edition: String,
-    /// What Anna's Archive found wrong with the file: it is broken, mislabelled, of poor
+    /// What the source says is wrong with the file: it is broken, mislabelled, of poor
     /// quality, or a worse copy of another. Such a file is never taken without asking.
     pub problems: Vec<String>,
 }
@@ -103,7 +92,7 @@ impl Candidate {
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum BookState {
-    /// Looked for in the index.
+    /// Looked for among the files listed.
     #[default]
     Wanted,
     /// Files that could be it were found, and someone is to say which.
@@ -142,7 +131,7 @@ pub struct Book {
     /// Its work in Open Library's catalogue; empty for a book Open Library has no work of its
     /// own for, such as one volume of several catalogued as one, added from its file.
     pub ol_work: String,
-    /// The file of Anna's Archive it was added from, by MD5, when it has no Open Library work.
+    /// The file it was added from, by MD5, when it has no Open Library work.
     pub added_from: String,
     pub title: String,
     pub subtitle: String,
@@ -289,41 +278,35 @@ impl Db {
 
 /// What Spool holds for books while it runs.
 pub struct Books {
-    pub shelf: index::Shelf,
-    pub index_state: Mutex<dump::IndexState>,
-    pub allowance: Mutex<Option<annas::Allowance>>,
     /// Held while a book is worked on, so that one book is moved along at a time.
     pub working: tokio::sync::Mutex<()>,
     pub dir: PathBuf,
-    /// Set when Spool is stopping: a build of the index under way gives up at once rather
-    /// than hold the shutdown up.
-    pub stopping: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    pub stopped: tokio::sync::Notify,
     /// Florilegium's shelf as last read. See [`florilegium`].
     pub florilegium: Mutex<florilegium::Cache>,
-    /// Signed in to Z-Library, and when its downloads for the day were last found used up.
-    pub zlib: Mutex<Option<zlib::Session>>,
-    pub zlib_spent: Mutex<i64>,
 }
 
 impl Books {
-    pub fn new(data_dir: &std::path::Path, db: &Db) -> Books {
-        let dir = data_dir.join("books");
-        let mut state: dump::IndexState = db.get_setting("book_index");
-        // A build cut short by a restart is not running any more.
-        state.building = false;
-        Books { shelf: index::Shelf::new(&dir), index_state: Mutex::new(state), allowance: Mutex::new(db.get_setting("book_allowance")), working: Default::default(), dir, stopping: Default::default(), stopped: Default::default(), florilegium: Default::default(), zlib: Default::default(), zlib_spent: Default::default() }
-    }
-
-    /// Spool is stopping.
-    pub fn stop(&self) {
-        self.stopping.store(true, std::sync::atomic::Ordering::SeqCst);
-        self.stopped.notify_waiters();
+    pub fn new(data_dir: &std::path::Path) -> Books {
+        Books { working: Default::default(), dir: data_dir.join("books"), florilegium: Default::default() }
     }
 
     pub fn files_dir(&self) -> PathBuf {
         self.dir.join("files")
     }
+}
+
+/// The MD5 of a file, which is how a file of a book is told from every other.
+pub async fn file_md5(p: &std::path::Path) -> std::io::Result<String> {
+    use md5::{Digest, Md5};
+    let p = p.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let mut f = std::fs::File::open(p)?;
+        let mut h = Md5::new();
+        std::io::copy(&mut f, &mut h)?;
+        Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    })
+    .await
+    .map_err(std::io::Error::other)?
 }
 
 /// A name a file can have, from a book's author and title.
@@ -439,7 +422,15 @@ impl App {
         self.add_book_as(ol_work, None, None, true, false, reading).await
     }
 
+    /// Whether there is anywhere to get an EPUB from. Audiobooks come from the indexers.
+    pub fn gets_epubs(&self) -> bool {
+        self.modules.shelf().is_some()
+    }
+
     async fn add_book_as(&self, ol_work: &str, language: Option<&str>, account: Option<i64>, epub: bool, audiobook: bool, reading: Option<i64>) -> Result<Book> {
+        if epub && !self.gets_epubs() {
+            bail!("this Spool has nowhere to get an EPUB from; it can get the audiobook");
+        }
         if let Some(id) = self.db.book_by_key(ol_work)? {
             let mut b = self.db.book(id)?.ok_or_else(|| anyhow::anyhow!("the book went"))?;
             let more = (epub && !b.epub) || (audiobook && b.audio.is_none()) || (reading.is_some() && b.florilegium_want.is_none());
@@ -480,9 +471,9 @@ impl App {
         Ok(b)
     }
 
-    /// Want a file of Anna's Archive as a book of its own, by its MD5: for a book Open Library
+    /// Want a file a source lists as a book of its own, by its MD5: for a book Open Library
     /// has no work of its own for, such as one volume of a set it catalogues as one. The file
-    /// is taken at its word, named as the index names it, and fetched at once.
+    /// is taken at its word, named as the source names it, and fetched at once.
     pub async fn add_book_file(&self, md5: &str, account: Option<i64>) -> Result<Book> {
         let md5 = md5.trim().to_lowercase();
         if md5.len() != 32 || !md5.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -495,12 +486,12 @@ impl App {
         if let Some(b) = self.db.books()?.into_iter().find(|b| b.chosen.as_ref().is_some_and(|c| c.md5 == md5)) {
             return Ok(b);
         }
-        let Some(c) = self.books.shelf.by_md5(&md5)? else { bail!("no file with that MD5 is in the index of Anna's Archive") };
+        let Some(shelf) = self.modules.shelf() else { bail!("this Spool has nowhere to get a file of a book from") };
+        let Some(crate::modules::Listed { file: c, cover, description }) = shelf.file(&md5)? else { bail!("no file with that MD5 is listed") };
         let language = Some(c.lang.clone()).filter(|l| !l.is_empty()).unwrap_or_else(|| self.settings.general().books.languages()[0].clone());
-        let about = self.books.shelf.sources(&md5).ok().flatten().unwrap_or_default();
         let mut b = Book {
-            cover: about.cover,
-            description: about.description,
+            cover,
+            description,
             added_from: md5,
             title: c.title.clone(),
             authors: Some(c.author.clone()).filter(|a| !a.is_empty()).into_iter().collect(),
@@ -550,8 +541,7 @@ impl App {
     }
 
     /// Take this file for the book: one of those offered, or any by its MD5.
-    /// Download a file chosen by hand. A file that is another work, chosen from among those the
-    /// index offered, is added as that book under its own name, and this one keeps waiting; the
+    /// A file that is another work, chosen from among those offered, is added as that book under its own name, and this one keeps waiting; the
     /// book it is fetched as is answered.
     pub async fn choose_book_file(&self, id: i64, md5: &str) -> Result<Book> {
         let md5 = md5.trim().to_lowercase();
@@ -773,21 +763,23 @@ impl App {
         Ok(())
     }
 
-    /// Find files of a book in the index, and take one or ask which.
+    /// Find the files listed that could be a book, and take one or ask which.
     fn look_for(&self, b: &mut Book) -> Result<()> {
-        if self.books.shelf.books().is_none() {
-            b.note = "Waiting for the book index to be built.".into();
+        let Some(shelf) = self.modules.shelf() else {
+            b.note = "This Spool has nowhere to get an EPUB from.".into();
             return Ok(());
-        }
-        let built = self.books.index_state.lock().built_at;
-        // A book not found is looked for again only in a newer index.
-        if b.searched_at > built && !b.note.is_empty() && b.candidates.is_empty() {
+        };
+        // A book not found is looked for again only in a newer list.
+        if b.searched_at > shelf.listed_at() && !b.note.is_empty() && b.candidates.is_empty() {
             return Ok(());
         }
         let author = b.authors.first().cloned().unwrap_or_default();
         let languages = vec![b.language.clone()];
         let title = wanted_title(b);
-        let mut found = self.books.shelf.find(&index::Ask { title: &title, author: &author, isbns: &b.isbns, ols: &b.ol_editions, languages: &languages })?;
+        let Some(mut found) = shelf.find(&crate::modules::Ask { title: &title, author: &author, isbns: &b.isbns, ols: &b.ol_editions, languages: &languages })? else {
+            b.note = "Waiting for the list of books to be made.".into();
+            return Ok(());
+        };
         found.retain(|c| !b.turned_down.iter().any(|t| t.md5 == c.md5) && c.score >= 0.5);
         b.searched_at = now();
         b.candidates = found;
@@ -798,7 +790,7 @@ impl App {
                 b.note.clear();
             }
             None if b.candidates.is_empty() => {
-                b.note = if b.turned_down.is_empty() { "Not in Anna's Archive's index. It is looked for again when the index is next built.".into() } else { "None of the files found would do.".into() };
+                b.note = if b.turned_down.is_empty() { "No file of it is listed. It is looked for again when the list is next made.".into() } else { "None of the files found would do.".into() };
             }
             None => {
                 b.state = BookState::Choose;
@@ -826,67 +818,33 @@ impl App {
             b.state = BookState::Wanted;
             return Ok(());
         };
-        let g = self.settings.general();
         let incoming = self.books.dir.join("incoming");
         std::fs::create_dir_all(&incoming)?;
         let ext = if c.is_pdf() { "pdf" } else { "epub" };
         let dest = incoming.join(format!("{}.{ext}", c.md5));
-        // Why Anna's Archive's servers did not give it, if they did not.
-        let refused = if g.books.annas_key.is_empty() {
-            Some((false, "Add an Anna's Archive key in Settings → Books to download it.".to_string()))
-        } else if self.books.allowance.lock().clone().is_some_and(|a| a.downloads_left <= 0 && now() - a.at < 6 * 3600) {
-            Some((false, "Today's downloads from Anna's Archive are used up; it is tried again later.".to_string()))
-        } else {
-            match annas::fetch(&self.http, &g.books.annas_key, &c.md5, &dest, 200_000_000).await {
-                Ok(allowance) => {
-                    if let Some(a) = allowance {
-                        let _ = self.db.set_setting("book_allowance", &a);
-                        *self.books.allowance.lock() = Some(a);
-                    }
-                    None
+        // Each source in turn. What the first says is why it could not be had, if none can.
+        let mut refused: Option<crate::modules::Refused> = None;
+        let mut got = false;
+        for source in self.modules.books() {
+            match source.fetch(self, b, &c, &dest).await {
+                Ok(from) => {
+                    tracing::info!(book = %b.title, md5 = %c.md5, from, "a file of a book came");
+                    got = true;
+                    break;
                 }
-                // A file the servers have not got, or have wrong, is turned down unless it can
-                // be had elsewhere.
-                Err(annas::Refused::File(why)) => Some((true, why)),
-                Err(e @ annas::Refused::Spent) => {
-                    let mut a = self.books.allowance.lock().clone().unwrap_or_default();
-                    a.downloads_left = 0;
-                    a.at = now();
-                    *self.books.allowance.lock() = Some(a);
-                    Some((false, format!("{e}; it is tried again later.")))
-                }
-                Err(e) => Some((false, format!("{e}. It is tried again later."))),
-            }
-        };
-        if let Some((turn_down, why)) = refused {
-            // Where else Anna's Archive says the file is: IPFS, or one of its torrents.
-            let elsewhere = self.books.shelf.sources(&c.md5).ok().flatten().filter(|s| s.any());
-            let got = match elsewhere {
-                None => Err(anyhow::anyhow!("Anna's Archive knows of nowhere else it is")),
-                Some(s) => {
-                    let place = fallback::Place { books_dir: &self.books.dir, stopping: &self.books.stopping };
-                    fallback::fetch(&self.http, &s, &dest, 200_000_000, &place).await
-                }
-            };
-            let got = match got {
-                Ok(how) => Ok(how),
-                Err(e) => match self.from_zlib(b, &c, &dest).await {
-                    Ok(how) => Ok(how),
-                    Err(z) => Err(anyhow::anyhow!("{e:#}; {z}")),
-                },
-            };
-            match got {
-                Ok(how) => tracing::info!(book = %b.title, md5 = %c.md5, how, "a book was had without Anna's Archive's servers"),
-                Err(e) => {
-                    tracing::info!(book = %b.title, md5 = %c.md5, error = %e, "a book could not be had elsewhere either");
-                    if turn_down {
-                        self.turn_down(b, &c.md5, why);
-                    } else {
-                        b.note = why;
-                    }
-                    return Ok(());
+                Err(r) => {
+                    tracing::info!(book = %b.title, md5 = %c.md5, why = %r.why, "a source did not give a file of a book");
+                    refused.get_or_insert(r);
                 }
             }
+        }
+        if !got {
+            match refused {
+                Some(r) if r.file_at_fault => self.turn_down(b, &c.md5, r.why),
+                Some(r) => b.note = r.why,
+                None => b.note = "This Spool has nowhere to get an EPUB from.".into(),
+            }
+            return Ok(());
         }
         let path = dest.clone();
         // What it is, by what it begins with: a file chosen by its MD5 alone may be either.
@@ -903,7 +861,7 @@ impl App {
         let pdf = memchr::memmem::find(&head, b"%PDF-").is_some();
         let ext = if pdf { "pdf" } else { "epub" };
         let opened = if pdf {
-            // A PDF says little reliably of what it is: the index's match is relied on.
+            // A PDF says little reliably of what it is: the source's match is relied on.
             Ok(epub::Opened { title: c.title.clone(), ..Default::default() })
         } else {
             tokio::task::spawn_blocking(move || epub::open(&path)).await?
@@ -916,9 +874,9 @@ impl App {
                 return Ok(());
             }
         };
-        // A file other than the one chosen (Z-Library's) must show it is the book: by its ISBN,
+        // A file other than the one chosen must show it is the book: by its ISBN,
         // or by its title and its author both.
-        let same = annas::file_md5(&dest).await.map(|m| m == c.md5).unwrap_or(false);
+        let same = file_md5(&dest).await.map(|m| m == c.md5).unwrap_or(false);
         let by_author = || opened.authors.iter().any(|a| b.authors.iter().chain(std::iter::once(&c.author)).any(|w| text::author_alike(w, a) >= 0.6));
         let by_isbn = !opened.isbns.is_empty() && opened.isbns.iter().any(|i| b.isbns.contains(i));
         let fits = if same { c.picked || is_the_book(b, &opened) } else { by_isbn || (is_the_book(b, &opened) && by_author()) };
@@ -942,53 +900,6 @@ impl App {
         b.note.clear();
         tracing::info!(book = %b.title, md5 = %c.md5, "downloaded a book");
         Ok(())
-    }
-
-    /// The book from Z-Library, when an account is set: the file most like the one chosen.
-    async fn from_zlib(&self, b: &Book, c: &Candidate, dest: &std::path::Path) -> Result<String, zlib::Refused> {
-        let g = self.settings.general();
-        if g.books.zlib_email.is_empty() || g.books.zlib_password.is_empty() {
-            return Err(zlib::Refused::Other(anyhow::anyhow!("no Z-Library account is set")));
-        }
-        if now() - *self.books.zlib_spent.lock() < 6 * 3600 {
-            return Err(zlib::Refused::Spent);
-        }
-        let kept = self.books.zlib.lock().clone().filter(|s| s.email == g.books.zlib_email);
-        let session = match kept {
-            Some(s) => s,
-            None => {
-                let s = zlib::sign_in(&self.http, &g.books.zlib_email, &g.books.zlib_password).await?;
-                *self.books.zlib.lock() = Some(s.clone());
-                s
-            }
-        };
-        let format = if c.is_pdf() { "pdf" } else { "epub" };
-        let title = if c.title.is_empty() { wanted_title(b) } else { c.title.clone() };
-        let author = if c.author.is_empty() { b.authors.first().cloned().unwrap_or_default() } else { c.author.clone() };
-        let mut hits = zlib::search(&self.http, &session, &zlib::query(&title, &author), format).await;
-        if let Err(zlib::Refused::Account(_)) = hits {
-            // The session has lapsed: sign in again once.
-            let s = zlib::sign_in(&self.http, &g.books.zlib_email, &g.books.zlib_password).await?;
-            *self.books.zlib.lock() = Some(s.clone());
-            hits = zlib::search(&self.http, &s, &zlib::query(&title, &author), format).await;
-        }
-        let hits = hits?;
-        let Some(h) = zlib::likeliest(&hits, &wanted_title(b), &author, format, c.size).or_else(|| zlib::likeliest(&hits, &title, &author, format, c.size)) else {
-            return Err(zlib::Refused::Other(anyhow::anyhow!("Z-Library has no {format} of it")));
-        };
-        // A PDF cannot be checked to be the book, so only the very file will do.
-        if c.is_pdf() && h.size != c.size {
-            return Err(zlib::Refused::Other(anyhow::anyhow!("Z-Library has no PDF of the same size")));
-        }
-        let session = self.books.zlib.lock().clone().unwrap_or(session);
-        match zlib::fetch(&self.http, &session, h, dest, 200_000_000).await {
-            Ok(()) => Ok(format!("from Z-Library, its book {}", h.id)),
-            Err(zlib::Refused::Spent) => {
-                *self.books.zlib_spent.lock() = now();
-                Err(zlib::Refused::Spent)
-            }
-            Err(e) => Err(e),
-        }
     }
 
     async fn send(&self, b: &mut Book) -> Result<()> {
@@ -1078,7 +989,7 @@ impl App {
         Ok(())
     }
 
-    /// What the books side has to say for itself: the index, the membership, the books.
+    /// What the books side has to say for itself: the sources, and the books.
     pub fn books_status(&self) -> serde_json::Value {
         let g = self.settings.general();
         let mut counts = std::collections::BTreeMap::<&str, usize>::new();
@@ -1086,11 +997,8 @@ impl App {
             *counts.entry(b.state.as_str()).or_default() += 1;
         }
         serde_json::json!({
-            "index": *self.books.index_state.lock(),
-            "index_books": self.books.shelf.books(),
-            "allowance": *self.books.allowance.lock(),
-            "has_key": !g.books.annas_key.is_empty(),
-            "zlib": !g.books.zlib_email.is_empty() && !g.books.zlib_password.is_empty(),
+            "epubs": self.gets_epubs(),
+            "sources": self.modules.iter().filter(|m| m.books().is_some()).map(|m| serde_json::json!({"name": m.name(), "standing": m.standing(self)})).collect::<Vec<_>>(),
             "florilegium": !g.books.florilegium_url.is_empty(),
             "languages": g.books.languages(),
             "counts": counts,

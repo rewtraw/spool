@@ -9,6 +9,8 @@
 #   SPOOL_BIND           address to listen on (default: 0.0.0.0:7979)
 #   SPOOL_API_KEY        Spool's key, if the app has a password, so the script may ask it things
 #   SPOOL_FORCE          set to restart even though Spool says it is in the middle of something
+#   SPOOL_BUILD          folder of a project that builds Spool with modules in it, as a binary
+#                        called spool-full (see crates/spool/src/modules.rs); unset builds this one
 #   SPOOL_WAIT_MINUTES   how long to wait for compact versions being made to finish (default: 90)
 #   SPOOL_HELPER_HOST    if set, the helper on that machine is updated afterwards; see deploy/helper.sh
 #
@@ -27,9 +29,15 @@ LABEL="${SPOOL_LABEL:-local.spool}"
 BIND="${SPOOL_BIND:-0.0.0.0:7979}"
 
 (cd web && bun install --frozen-lockfile >/dev/null && bun run build >/dev/null)
-cargo build --release -p spool
-codesign --force -s "${SPOOL_SIGN_IDENTITY:--}" --identifier "$LABEL" target/release/spool
-codesign --verify --strict target/release/spool
+if [ -n "${SPOOL_BUILD:-}" ]; then
+  (cd "$SPOOL_BUILD" && CARGO_TARGET_DIR="$OLDPWD/target" cargo build --release --bin spool-full)
+  BUILT=target/release/spool-full
+else
+  cargo build --release -p spool
+  BUILT=target/release/spool
+fi
+codesign --force -s "${SPOOL_SIGN_IDENTITY:--}" --identifier "$LABEL" "$BUILT"
+codesign --verify --strict "$BUILT"
 
 URL="http://$HOST:${BIND##*:}"
 ask() { curl -fsS -m 8 ${SPOOL_API_KEY:+-H "X-Api-Key: $SPOOL_API_KEY"} "$@"; }
@@ -86,7 +94,7 @@ trap 'rm -f "$PLIST"' EXIT
 sed -e "s|@LABEL@|$LABEL|g" -e "s|@HOME@|$REMOTE_HOME|g" -e "s|@BIND@|$BIND|g" deploy/spool.plist.template > "$PLIST"
 
 ssh "$HOST" 'mkdir -p ~/spool/bin ~/Library/LaunchAgents'
-scp -q target/release/spool "$HOST:spool/bin/spool.new"
+scp -q "$BUILT" "$HOST:spool/bin/spool.new"
 scp -q "$PLIST" "$HOST:Library/LaunchAgents/$LABEL.plist"
 ssh "$HOST" LABEL="$LABEL" sh <<'REMOTE'
   set -e

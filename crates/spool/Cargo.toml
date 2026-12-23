@@ -7,7 +7,6 @@ license.workspace = true
 [dependencies]
 spool-core = { path = "../spool-core" }
 spool-nntp = { path = "../spool-nntp" }
-spool-slsk = { path = "../spool-slsk" }
 tokio = { version = "1", features = ["full"] }
 axum = { version = "0.8", features = ["multipart"] }
 tower = { version = "0.5", features = ["util"] }
@@ -44,9 +43,7 @@ candle-core = "0.11"
 candle-nn = "0.11"
 candle-transformers = "0.11"
 unicode-normalization = "0.1"
-# Books: the search index of Anna's Archive, the torrent its metadata comes in, and reading EPUBs.
-tantivy = "0.22"
-librqbit = { version = "9.1", default-features = false, features = ["rust-tls"] }
+# Reading EPUBs, and telling names of books and albums apart.
 zip = { version = "2", default-features = false, features = ["deflate"] }
 deunicode = "1.6"
 strsim = "0.11"

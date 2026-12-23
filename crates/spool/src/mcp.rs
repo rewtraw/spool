@@ -20,7 +20,7 @@ const PROTOCOLS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 
 const INSTRUCTIONS: &str = "Spool finds, downloads and files movies and TV for one household, replacing Radarr, Sonarr and SABnzbd. \
 Start with `status` for the overall picture or `find_title` to get a title's id; most other tools take that id. \
-Books: `find_book`, then `add_book`; `books` shows them and the Anna's Archive index. \
+Books: `find_book`, then `add_book`; `books` shows them. \
 Music: `find_album`, then `want_album`; `music` shows the library and the albums wanted. \
 `diagnose` answers \"why has this not downloaded\" in one call. Sizes are in GB. \
 Disk space is tight: check `status` before starting large downloads. \
@@ -209,9 +209,9 @@ const TOOLS: &[Tool] = &[
         read: false,
         destructive: false,
         description: "Start a background task: rss (read indexer feeds), backlog (search a few missing titles), refresh (update details), scan (rescan library folders), housekeeping (backup and tidy), plex (read Plex), smaller (look for smaller copies of the few titles furthest over their size target; replaces files when they arrive), subtitles (find subtitles for a few files that lack them and check each is in time with the film).",
-        schema: || obj(json!({"name": {"type": "string", "enum": ["rss", "backlog", "refresh", "scan", "housekeeping", "plex", "smaller", "subtitles", "anime", "books", "book_index", "music", "music_wants"]}}), &["name"]),
+        schema: || obj(json!({"name": {"type": "string", "enum": ["rss", "backlog", "refresh", "scan", "housekeeping", "plex", "smaller", "subtitles", "anime", "books", "music", "music_wants"]}}), &["name"]),
     },
-    Tool { name: "books", read: true, destructive: false, description: "The books side: the Anna's Archive index (how many books, which snapshot, any build in progress), today's download allowance, whether Florilegium is set up, and every book added with its state (wanted, choose, fetching, sending, have) and what it waits for.", schema: || obj(json!({}), &[]) },
+    Tool { name: "books", read: true, destructive: false, description: "The books side: whether this Spool can get EPUBs (or audiobooks alone), how the sources of books stand, whether Florilegium is set up, and every book added with its state (wanted, choose, fetching, sending, have) and what it waits for.", schema: || obj(json!({}), &[]) },
     Tool {
         name: "find_book",
         read: true,
@@ -223,15 +223,15 @@ const TOOLS: &[Tool] = &[
         name: "book_detail",
         read: true,
         destructive: false,
-        description: "One book: its state and note, the files in the index that could be it (candidates, with md5, size and how sure the match is), the one chosen, files turned down and why, the EPUB kept, and whether Florilegium took it.",
+        description: "One book: its state and note, the files listed that could be it (candidates, with md5, size and how sure the match is), the one chosen, files turned down and why, the EPUB kept, and whether Florilegium took it.",
         schema: || obj(json!({"book_id": {"type": "integer"}}), &["book_id"]),
     },
     Tool {
         name: "add_book",
         read: false,
         destructive: false,
-        description: "Want a book, by Open Library work id from find_book, as an EPUB, an audiobook or both (formats; the EPUB when not said). The EPUB is looked for in the Anna's Archive index, checked and sent to Florilegium; the audiobook is looked for on the indexers (M4B first, then MP3) and filed in the audiobooks folder as Author/Title (Year). Adding a format to a book already added gives it that format too. A book Open Library has no work of its own for, such as one volume of a set it catalogues as one work, is added instead by the md5 of its file in Anna's Archive, and fetched as an EPUB at once.",
-        schema: || obj(json!({"ol_work": {"type": "string", "description": "Such as OL45804W."}, "md5": {"type": "string", "description": "Instead of ol_work: the MD5 of a file in Anna's Archive, as a book of its own."}, "language": {"type": "string", "description": "Language code it is wanted in, such as en or grc; defaults to the first in settings."}, "formats": {"type": "array", "items": {"type": "string", "enum": ["epub", "audiobook"]}}}), &[]),
+        description: "Want a book, by Open Library work id from find_book, as an EPUB, an audiobook or both (formats; when not said, the EPUB if this Spool can get one). `books` says whether it can. The EPUB is looked for in the sources of books, checked and sent to Florilegium; the audiobook is looked for on the indexers (M4B first, then MP3) and filed in the audiobooks folder as Author/Title (Year). Adding a format to a book already added gives it that format too. A book Open Library has no work of its own for, such as one volume of a set it catalogues as one work, is added instead by the md5 of a file a source lists, and fetched as an EPUB at once.",
+        schema: || obj(json!({"ol_work": {"type": "string", "description": "Such as OL45804W."}, "md5": {"type": "string", "description": "Instead of ol_work: the MD5 of a file a source lists, as a book of its own."}, "language": {"type": "string", "description": "Language code it is wanted in, such as en or grc; defaults to the first in settings."}, "formats": {"type": "array", "items": {"type": "string", "enum": ["epub", "audiobook"]}}}), &[]),
     },
     Tool {
         name: "manage_book",
@@ -1047,8 +1047,7 @@ impl Mcp {
                 let all = self.get("/api/books").await?;
                 let s = &all["status"];
                 Ok(json!({
-                    "index": {"books": s["index_books"], "snapshot": s["index"]["snapshot"], "built": when(&s["index"]["built_at"]), "building": s["index"]["building"], "phase": s["index"]["phase"], "part": s["index"]["part"], "parts": s["index"]["parts"], "error": s["index"]["error"]},
-                    "allowance": s["allowance"], "has_key": s["has_key"], "florilegium": s["florilegium"], "languages": s["languages"], "counts": s["counts"],
+                    "epubs": s["epubs"], "sources": s["sources"], "florilegium": s["florilegium"], "languages": s["languages"], "counts": s["counts"],
                     "books": all["books"].as_array().into_iter().flatten().map(book_row).collect::<Vec<_>>(),
                 }))
             }

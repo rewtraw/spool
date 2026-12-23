@@ -166,7 +166,7 @@ export interface Found {
   coverage: Coverage;
 }
 
-/** A file of a book that Anna's Archive holds. */
+/** A file of a book, as a module lists it. */
 export interface Candidate {
   md5: string;
   title: string;

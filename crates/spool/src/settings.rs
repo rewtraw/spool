@@ -179,8 +179,9 @@ pub struct General {
     pub compact: crate::compact::Compact,
     /// How books are got and where they go.
     pub books: crate::books::BookSettings,
-    /// The Soulseek account albums are also looked for with.
-    pub soulseek: crate::soulseek::SoulseekSettings,
+    /// The settings of the modules Spool was built with, by their ids. Those of one this Spool
+    /// does not have are kept as they are. See [`crate::modules`].
+    pub modules: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Default for General {
@@ -213,7 +214,7 @@ impl Default for General {
             link_seq: 0,
             compact: Default::default(),
             books: Default::default(),
-            soulseek: Default::default(),
+            modules: Default::default(),
         }
     }
 }

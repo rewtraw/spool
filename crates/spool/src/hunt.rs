@@ -7,8 +7,8 @@
 //! What differs between them is what to search for, how a release is judged, and how a
 //! download is checked and filed: each kind says that for itself.
 //!
-//! The indexers are asked first. When nothing they have would do, a kind that can be found on
-//! Soulseek is looked for there too, and a folder of someone's taken in place of a release.
+//! The indexers are asked first. When nothing they have would do, a kind that a module
+//! can find is looked for there too, and a folder of someone's taken in place of a release.
 
 use crate::app::App;
 use crate::db::now;
@@ -60,15 +60,22 @@ pub struct Hunt {
     pub job_id: Option<String>,
     pub turned_down: Vec<TurnedDown>,
     pub searched_at: i64,
-    /// What came of looking on Soulseek, in words, beside the note on the indexers.
-    pub soulseek_note: String,
-    /// When it was last looked for on Soulseek, which is once a day unless asked.
-    pub soulseek_at: i64,
-    /// Folders found on Soulseek that would do, best first, kept to try in turn when one
-    /// does not, without searching again.
-    pub soulseek_left: Vec<spool_slsk::Folder>,
-    /// Someone asked for it to be looked for now: Soulseek is searched at once, not in turn.
+    /// What came of looking beyond the indexers (see [`crate::modules::AlbumSource`]), in
+    /// words, beside the note on them.
+    pub source_note: String,
+    /// When it was last looked for there.
+    pub source_at: i64,
+    /// Folders found there that would do, best first, kept to try in turn when one does not,
+    /// without searching again.
+    pub source_left: Vec<crate::modules::Folder>,
+    /// Someone asked for it to be looked for now: at once, not in turn.
     pub asked_now: bool,
+}
+
+/// Whether a download is a module's, which are named "module:7". One on a helper is
+/// "@helper:id", and one here has no colon.
+fn of_a_module(job: &str) -> bool {
+    job.contains(':') && !job.starts_with('@')
 }
 
 /// Not found is looked for again after this long.
@@ -91,8 +98,8 @@ impl Hunt {
         self.searched_at = 0;
         self.turned_down.clear();
         self.note = "Looking for it.".into();
-        self.soulseek_left.clear();
-        self.soulseek_note.clear();
+        self.source_left.clear();
+        self.source_note.clear();
         self.asked_now = true;
         true
     }
@@ -101,7 +108,7 @@ impl Hunt {
     pub fn found(&mut self, note: &str) {
         self.state = HuntState::Have;
         self.note = note.into();
-        self.done_with_soulseek();
+        self.done_with_source();
     }
 
     /// The download was filed.
@@ -109,12 +116,12 @@ impl Hunt {
         self.state = HuntState::Have;
         self.job_id = None;
         self.note.clear();
-        self.done_with_soulseek();
+        self.done_with_source();
     }
 
-    fn done_with_soulseek(&mut self) {
-        self.soulseek_left.clear();
-        self.soulseek_note.clear();
+    fn done_with_source(&mut self) {
+        self.source_left.clear();
+        self.source_note.clear();
         self.asked_now = false;
     }
 
@@ -123,12 +130,13 @@ impl Hunt {
         if let (true, Some(r)) = (release_at_fault, &self.release) {
             self.turned_down.push(TurnedDown { guid: r.guid.clone(), name: r.title.clone(), why: why.to_string(), at: now() });
         }
-        // A folder from Soulseek is followed by the next found there, not by asking the indexers again.
-        let from_soulseek = self.job_id.as_deref().is_some_and(crate::soulseek::is_job);
+        // A folder from a module's source is followed by the next found there, not by asking
+        // the indexers again.
+        let from_source = self.job_id.as_deref().is_some_and(of_a_module);
         self.state = HuntState::Wanted;
         self.job_id = None;
         self.release = None;
-        if !from_soulseek {
+        if !from_source {
             self.searched_at = 0;
         }
         self.note = format!("A download did not do: {why}. Trying the next.");
@@ -156,8 +164,16 @@ pub struct Search<'a, G> {
     pub grade: &'a (dyn Fn(&Release, usize) -> Option<G> + Sync),
     /// What is said when nothing was found at all.
     pub none: &'a str,
-    /// How to look for it on Soulseek, for a kind that can be found there.
-    pub soulseek: Option<crate::soulseek::Look<'a, G>>,
+    /// How to look for it beyond the indexers, for a kind that can be found there.
+    pub source: Option<Beyond<'a, G>>,
+}
+
+/// How a wanted thing is looked for beyond the indexers. See [`crate::modules::AlbumSource`].
+pub struct Beyond<'a, G> {
+    pub query: String,
+    pub grade: &'a (dyn Fn(&crate::modules::Folder) -> Option<G> + Sync),
+    /// The grade as a number, higher for better.
+    pub rank: fn(G) -> i32,
 }
 
 /// Where its download has got to.
@@ -195,15 +211,17 @@ impl App {
     /// Look for it, and start the best release found downloading. Gives the grade of the one
     /// started.
     pub(crate) async fn hunt_search<G: Ord + Copy>(&self, h: &mut Hunt, s: Search<'_, G>) -> Result<Option<G>> {
-        let look = s.soulseek.as_ref().filter(|_| self.soulseek_ready());
-        if s.soulseek.is_none() {
+        let source = self.modules.albums();
+        let look = s.source.as_ref().zip(source);
+        if s.source.is_none() {
             h.asked_now = false;
         }
-        // The indexers are asked every six hours. Soulseek has turns of its own: once a day,
-        // at once when someone asks, and the next folder found there when one did not do.
+        // The indexers are asked every six hours. A module's source has turns of its own: once
+        // in a while, at once when someone asks, and the next folder found there when one did
+        // not do.
         let indexers_due = now() - h.searched_at >= AGAIN;
-        let soulseek_due = look.is_some() && (h.asked_now || !h.soulseek_left.is_empty() || now() - h.soulseek_at >= crate::soulseek::AGAIN);
-        if !indexers_due && !soulseek_due {
+        let source_due = look.is_some_and(|(_, from)| h.asked_now || !h.source_left.is_empty() || now() - h.source_at >= from.again());
+        if !indexers_due && !source_due {
             return Ok(None);
         }
         // Each release that did not do cost a download from an indexer's daily allowance.
@@ -232,14 +250,18 @@ impl App {
                 return Ok(Some(started));
             }
         }
-        if let Some(look) = look.filter(|_| soulseek_due) {
+        if let Some((look, from)) = look.filter(|_| source_due) {
             let asked = std::mem::take(&mut h.asked_now);
-            match self.soulseek_hunt(h, look, s.what, s.name, asked).await {
-                crate::soulseek::Looked::Started(g) => return Ok(Some(g)),
-                crate::soulseek::Looked::Nothing(why) => h.soulseek_note = why,
-                crate::soulseek::Looked::NotYet => {
-                    if h.soulseek_at == 0 {
-                        h.soulseek_note = "Waits its turn to be looked for on Soulseek.".into();
+            let grade = |f: &crate::modules::Folder| (look.grade)(f).map(look.rank);
+            match from.look(self, h, crate::modules::Look { what: s.what, name: s.name, query: &look.query, grade: &grade, asked }).await {
+                crate::modules::Looked::Started(f) => {
+                    h.source_note.clear();
+                    return Ok((look.grade)(&f));
+                }
+                crate::modules::Looked::Nothing(why) => h.source_note = why,
+                crate::modules::Looked::NotYet(why) => {
+                    if h.source_at == 0 {
+                        h.source_note = why;
                     }
                 }
             }
@@ -317,8 +339,11 @@ impl App {
             h.state = HuntState::Wanted;
             return Followed::Going;
         };
-        if crate::soulseek::is_job(&job_id) {
-            return self.soulseek_follow(&job_id);
+        if of_a_module(&job_id) {
+            return match self.modules.owner(&job_id).and_then(|m| m.albums()) {
+                Some(from) => from.follow(self, &job_id),
+                None => Followed::Failed("what was downloading it is not part of this Spool".into(), false),
+            };
         }
         let job = match self.job_lookup(&job_id) {
             crate::remote::Found::Job(j) => j,
@@ -340,8 +365,7 @@ impl App {
 
     /// Clear away a finished download: its job and its folder.
     pub(crate) async fn hunt_clear(&self, job: &str, out: &Path) {
-        if crate::soulseek::is_job(job) {
-            self.soulseek_drop(job);
+        if self.source_drop(job) {
             return;
         }
         let _ = self.job_remove(job, true);
@@ -350,11 +374,17 @@ impl App {
 
     /// Stop a download that is no longer wanted, wherever it runs.
     pub(crate) fn hunt_cancel(&self, job: &str) {
-        if crate::soulseek::is_job(job) {
-            self.soulseek_drop(job);
-        } else {
+        if !self.source_drop(job) {
             let _ = self.job_remove(job, true);
         }
+    }
+
+    /// Clear away a download that is a module's. False when it is one of Spool's own.
+    fn source_drop(&self, job: &str) -> bool {
+        if let Some(from) = self.modules.owner(job).and_then(|m| m.albums()) {
+            from.drop_job(self, job);
+        }
+        of_a_module(job)
     }
 
     /// Fetch a release's NZB and start it downloading here.
@@ -497,12 +527,13 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_from_soulseek_that_did_not_do_is_followed_by_the_next_not_by_the_indexers() {
-        let mut h = Hunt { state: HuntState::Downloading, job_id: Some("slsk:4".into()), release: Some(rel("someone\\Can - Tago Mago", 0, 0)), searched_at: 9, ..Default::default() };
+    fn a_folder_from_a_module_that_did_not_do_is_followed_by_the_next_not_by_the_indexers() {
+        let mut h = Hunt { state: HuntState::Downloading, job_id: Some("peers:4".into()), release: Some(rel("someone\\Can - Tago Mago", 0, 0)), searched_at: 9, ..Default::default() };
         h.failed("nothing came", true);
         assert_eq!((h.state, h.searched_at, h.turned_down.len()), (HuntState::Wanted, 9, 1));
         h.search_again();
-        assert!(h.asked_now && h.soulseek_left.is_empty() && h.turned_down.is_empty());
+        assert!(h.asked_now && h.source_left.is_empty() && h.turned_down.is_empty());
+        assert!(!of_a_module("@h1:18c2f0") && !of_a_module("18c2f0"), "one of Spool's own, here or on a helper");
     }
 
     #[test]

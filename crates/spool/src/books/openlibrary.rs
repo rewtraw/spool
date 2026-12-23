@@ -120,8 +120,7 @@ struct Edition {
     publish_date: Option<String>,
 }
 
-/// Open Library names languages by three letters, as "/languages/eng"; Spool and Anna's
-/// Archive by two.
+/// Open Library names languages by three letters, as "/languages/eng"; Spool by two.
 pub fn two_letter(code: &str) -> String {
     let c = code.trim_start_matches("/languages/");
     match c {

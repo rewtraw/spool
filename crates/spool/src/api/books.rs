@@ -1,5 +1,5 @@
-//! Books: finding them in Open Library's catalogue, the ones added, choosing a file when the
-//! index offers several, the files themselves, and the index of Anna's Archive.
+//! Books: finding them in Open Library's catalogue, the ones added, choosing a file when a
+//! module's source offers several, and the files themselves.
 
 use super::*;
 
@@ -28,11 +28,11 @@ pub(super) struct AddBook {
     /// The Open Library work; or, for a book Open Library has no work of its own for, `md5`.
     #[serde(default)]
     ol_work: String,
-    /// A file of Anna's Archive, wanted as a book of its own.
+    /// A file a module's source lists, wanted as a book of its own.
     #[serde(default)]
     md5: String,
     language: Option<String>,
-    /// "epub", "audiobook" or both; the EPUB when not said.
+    /// "epub", "audiobook" or both; when not said, the EPUB if there is anywhere to get one.
     #[serde(default)]
     formats: Vec<String>,
 }
@@ -49,7 +49,7 @@ pub(super) async fn add_book(State(app): State<App>, who: Option<axum::Extension
         return Err(ApiError(StatusCode::BAD_REQUEST, "an Open Library work is named like OL45804W".into()));
     }
     let wants = |f: &str| a.formats.iter().any(|x| x == f);
-    let (epub, audio) = if a.formats.is_empty() { (true, false) } else { (wants("epub"), wants("audiobook")) };
+    let (epub, audio) = if a.formats.is_empty() { (app.gets_epubs(), !app.gets_epubs()) } else { (wants("epub"), wants("audiobook")) };
     if !epub && !audio {
         return Err(ApiError(StatusCode::BAD_REQUEST, "formats are \"epub\" and \"audiobook\"".into()));
     }
@@ -98,21 +98,6 @@ pub(super) async fn book_file(State(app): State<App>, Path(id): Path<i64>, req: 
     }
     clips::to_save(&mut response, b.file.rsplit_once(" [").map(|(n, _)| format!("{n}.{ext}")).as_deref().unwrap_or(&b.file));
     response
-}
-
-/// Build the index again now, from the newest snapshot.
-pub(super) async fn build_book_index(State(app): State<App>) -> R<Value> {
-    if app.books.index_state.lock().building {
-        return Ok(Json(json!({"started": false, "message": "already building"})));
-    }
-    let a = app.clone();
-    tokio::spawn(async move {
-        if a.task_start("book_index", "Running") {
-            let m = a.book_index_task(true).await.unwrap_or_else(|e| format!("Failed: {e:#}"));
-            a.task_end("book_index", &m);
-        }
-    });
-    Ok(Json(json!({"started": true})))
 }
 
 /// Want the book as an audiobook too, stop wanting it, or look for it again now.

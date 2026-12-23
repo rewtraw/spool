@@ -5,15 +5,41 @@ use super::*;
 /// The settings' secrets, by where they are in the settings. They are sent to a browser
 /// blank, with whether each is set; a change that leaves one blank or out keeps it, and null
 /// clears it.
-const SECRETS: &[&[&str]] = &[&["tmdb_api_key"], &["plex_token"], &["opensubtitles_api_key"], &["opensubtitles_password"], &["books", "annas_key"], &["books", "florilegium_token"], &["books", "zlib_password"], &["soulseek", "password"]];
+const SECRETS: &[&[&str]] = &[&["tmdb_api_key"], &["plex_token"], &["opensubtitles_api_key"], &["opensubtitles_password"], &["books", "florilegium_token"]];
+
+/// Those, and the modules' own.
+fn secrets(app: &App) -> Vec<Vec<&'static str>> {
+    SECRETS.iter().map(|p| p.to_vec()).chain(app.modules.secrets().into_iter().map(|p| p.to_vec())).collect()
+}
 
 fn at<'a>(v: &'a mut Value, path: &[&str]) -> Option<&'a mut Value> {
     path.iter().try_fold(v, |v, k| v.get_mut(*k))
 }
 
-/// How Soulseek stands: signed in or why not, what is shared, and what is being sent.
-pub(super) async fn soulseek(State(app): State<App>) -> Json<Value> {
-    Json(app.soulseek_status())
+/// The modules this Spool was built with: what each is, its settings' names, and how it stands.
+pub(super) async fn modules(State(app): State<App>) -> Json<Value> {
+    Json(app.modules_report())
+}
+
+/// Do one of a module's tasks because someone asked.
+pub(super) async fn run_module(State(app): State<App>, Path((id, task)): Path<(String, String)>) -> R<Value> {
+    let m = app.modules.get(&id).ok_or_else(|| not_found("module"))?;
+    if !m.tasks().iter().any(|t| t.name == task) {
+        return Err(not_found("task"));
+    }
+    if !app.task_start(&task, "Running") {
+        return Ok(Json(json!({"started": false, "message": "It is running already"})));
+    }
+    let a = app.clone();
+    tokio::spawn(async move {
+        let said = match a.run_module_task(&task, true).await {
+            Some(Ok(m)) => m,
+            Some(Err(e)) => format!("Failed: {e:#}"),
+            None => String::new(),
+        };
+        a.task_end(&task, &said);
+    });
+    Ok(Json(json!({"started": true})))
 }
 
 /// The settings as a browser sees them.
@@ -21,10 +47,11 @@ pub(super) async fn get_settings(State(app): State<App>) -> Json<Value> {
     // The main location first, there even before it has folders.
     let mut settings = app.settings.general();
     settings.main_mut();
+    app.modules.fill(&mut settings.modules);
     settings.locations.sort_by_key(|l| l.id != 0);
     let mut g = serde_json::to_value(settings).unwrap_or_default();
     let mut set = serde_json::Map::new();
-    for path in SECRETS {
+    for path in &secrets(&app) {
         if let Some(v) = at(&mut g, path) {
             set.insert(path.join("."), json!(v.as_str().is_some_and(|s| !s.is_empty())));
             *v = json!("");
@@ -77,8 +104,8 @@ fn merge(into: &mut Value, change: Value) -> Result<(), String> {
 /// checked as a whole and written at once.
 pub(super) async fn patch_settings(State(app): State<App>, Json(mut change): Json<Value>) -> Result<Response, ApiError> {
     let bad = |why: String| ApiError(StatusCode::BAD_REQUEST, why);
-    // Saving the account again, unchanged, signs in again after being signed out.
-    let soulseek_saved = change.get("soulseek").is_some();
+    // A module whose settings are saved again, unchanged, is told too: it may sign in anew.
+    let told: Vec<String> = change["modules"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
     // What Spool works out for itself is not taken from a browser.
     if let Some(o) = change.as_object_mut() {
         for k in ["link_seq", "secrets"] {
@@ -86,7 +113,7 @@ pub(super) async fn patch_settings(State(app): State<App>, Json(mut change): Jso
         }
     }
     // A secret sent blank is left as it is, and one sent as null is cleared.
-    for path in SECRETS {
+    for path in &secrets(&app) {
         let (last, parent) = path.split_last().expect("a path");
         if let Some(o) = at(&mut change, parent).and_then(Value::as_object_mut) {
             match o.get(*last) {
@@ -113,6 +140,9 @@ pub(super) async fn patch_settings(State(app): State<App>, Json(mut change): Jso
     let result = app.settings.update(|g| {
         let old = g.clone();
         let mut v = serde_json::to_value(&*g)?;
+        if let Some(m) = v["modules"].as_object_mut() {
+            watch.modules.fill(m);
+        }
         known_fields(&change).map_err(|e| anyhow::anyhow!(e))?;
         merge(&mut v, change).map_err(|e| anyhow::anyhow!(e))?;
         let mut new: General = serde_json::from_value(v).map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -138,8 +168,8 @@ pub(super) async fn patch_settings(State(app): State<App>, Json(mut change): Jso
         let _ = tokio::task::spawn_blocking(move || again.watch_locations()).await;
         app.location_changes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         app.emit(Event::Locations);
-        // A music folder taken out of the locations is no longer shared, at once.
-        app.soulseek_share();
+        // A music folder taken out of the locations is no longer used by a module, at once.
+        app.modules.iter().for_each(|m| m.music_changed(&app));
     }
     if g.downloads_dir != old.downloads_dir {
         app.apply_engine_config();
@@ -147,9 +177,7 @@ pub(super) async fn patch_settings(State(app): State<App>, Json(mut change): Jso
     if g.links != old.links {
         app.sync_remotes();
     }
-    if g.soulseek != old.soulseek || soulseek_saved {
-        app.sync_soulseek();
-    }
+    app.modules.iter().filter(|m| told.iter().any(|t| t == m.id())).for_each(|m| m.sync(&app));
     Ok(Json(json!({"ok": true})).into_response())
 }
 

@@ -58,7 +58,7 @@ Settings has four tabs:
 | Connections | Usenet, indexers, TMDB, Plex, OpenSubtitles, books, signing in to video sites, and AI access. |
 | People | Who signs in, the players each uses, what they have watched and asked for, and serving the library to players. |
 
-What Spool does by itself, with a button to do each now, is under Activity, Upkeep, beside how the library stands with Plex, the music folders and the book index. What is using the disks, and compact versions to make, are under Activity, Space.
+What Spool does by itself, with a button to do each now, is under Activity, Upkeep, beside how the library stands with Plex, the music folders. What is using the disks, and compact versions to make, are under Activity, Space.
 
 ## Reaching it by a name of its own
 

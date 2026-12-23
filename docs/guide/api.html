@@ -106,7 +106,7 @@
     <aside class="side">
       <details open>
         <summary>Guides</summary>
-        <nav class="inner" aria-label="Guides"><a class="home" href="./">All guides</a><p>Start here</p><a href="getting-started.html">Getting started</a><a href="your-library.html">Your library</a><p>Using it</p><a href="locations.html">More than one place</a><a href="helper.html">A helper on the NAS</a><a href="players.html">On a television</a><a href="plex.html">Beside Plex</a><a href="collections.html">Collections and anime</a><a href="compact.html">Compact versions</a><a href="videos.html">Videos and lists</a><a href="soulseek.html">Soulseek</a><a href="clips.html">Clips</a><a href="local-files.html">Files it recognises</a><a href="assistants.html">AI assistants</a><p>Reference</p><a class="on" aria-current="page" href="api.html">The HTTP API</a><a class="sub" href="#signing-in">Signing in</a><a class="sub" href="#status">Status</a><a class="sub" href="#before-restarting">Before restarting</a><a class="sub" href="#asking-what-changed">Asking what changed</a><a class="sub" href="#following-events">Following events</a><a class="sub" href="#doing-things">Doing things</a><a href="architecture.html">How it is put together</a><a href="ideas.html">Ideas</a></nav>
+        <nav class="inner" aria-label="Guides"><a class="home" href="./">All guides</a><p>Start here</p><a href="getting-started.html">Getting started</a><a href="your-library.html">Your library</a><p>Using it</p><a href="locations.html">More than one place</a><a href="helper.html">A helper on the NAS</a><a href="players.html">On a television</a><a href="plex.html">Beside Plex</a><a href="collections.html">Collections and anime</a><a href="compact.html">Compact versions</a><a href="videos.html">Videos and lists</a><a href="clips.html">Clips</a><a href="local-files.html">Files it recognises</a><a href="assistants.html">AI assistants</a><p>Reference</p><a class="on" aria-current="page" href="api.html">The HTTP API</a><a class="sub" href="#signing-in">Signing in</a><a class="sub" href="#status">Status</a><a class="sub" href="#before-restarting">Before restarting</a><a class="sub" href="#asking-what-changed">Asking what changed</a><a class="sub" href="#following-events">Following events</a><a class="sub" href="#doing-things">Doing things</a><a href="architecture.html">How it is put together</a><a href="ideas.html">Ideas</a></nav>
       </details>
     </aside>
     <article>
@@ -234,7 +234,7 @@
 </tr>
 <tr>
 <td><code>POST /api/tasks/{name}</code></td>
-<td>Run a scheduled task now: <code>rss</code>, <code>backlog</code>, <code>refresh</code>, <code>scan</code>, <code>housekeeping</code>, <code>plex</code>, <code>anime</code>, <code>subtitles</code>, <code>music</code>, <code>music_wants</code>, <code>books</code>, <code>book_index</code>, <code>videos</code> or <code>lists</code>.</td>
+<td>Run a scheduled task now: <code>rss</code>, <code>backlog</code>, <code>refresh</code>, <code>scan</code>, <code>housekeeping</code>, <code>plex</code>, <code>anime</code>, <code>subtitles</code>, <code>music</code>, <code>music_wants</code>, <code>books</code>, <code>videos</code> or <code>lists</code>, or a module&#39;s.</td>
 </tr>
 <tr>
 <td><code>POST /api/titles/{id}/search</code></td>
@@ -269,8 +269,8 @@
 <td>Each location, whether it can be reached, and what is on it.</td>
 </tr>
 <tr>
-<td><code>GET /api/soulseek</code></td>
-<td>Whether Soulseek is signed in, or why not; how many files and folders are shared; what is being sent and how many wait. Each album in <code>GET /api/music/wants</code> that is coming from Soulseek has <code>soulseek</code>: whose it is, the bytes and files received, and its place in their queue.</td>
+<td><code>GET /api/modules</code></td>
+<td>The modules this Spool was built with, none in the one published: what each is, its settings&#39; names, its tasks and how it stands. <code>POST /api/modules/{id}/{task}</code> does a task now. An album in <code>GET /api/music/wants</code> that a module is downloading has <code>progress</code>.</td>
 </tr>
 </tbody></table></div>
 <nav class="around" aria-label="Other guides"><a class="prev" href="assistants.html"><span>Before</span>AI assistants</a><a class="next" href="architecture.html"><span>Next</span>How Spool is put together</a></nav>

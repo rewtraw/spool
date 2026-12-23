@@ -29,6 +29,9 @@
   // MusicBrainz answers one request a second, so a search overtaken by the next is given up.
   let musicAsk: AbortController | null = null;
   let books = $state<any[]>([]);
+  // Whether this Spool has anywhere to get an EPUB from; audiobooks come from the indexers.
+  let epubs = $state(false);
+  api.get<{ status: any }>('/books').then((r) => (epubs = !!r.status?.epubs)).catch(() => {});
   let partErrors = $state<{ music?: string; books?: string }>({});
   // The kind asked for first, then what the other kind has under the same name.
   const results = $derived(kind === 'movie' ? found.movies : kind === 'series' ? found.series : []);
@@ -158,9 +161,9 @@
     }
   }
 
-  /** A file of Anna's Archive, pasted by its MD5, wanted as a book of its own: for one Open
+  /** A file a module lists, pasted by its MD5, wanted as a book of its own: for one Open
    *  Library has no work for, such as a volume of a set it catalogues as one. */
-  const md5 = $derived(/^[0-9a-f]{32}$/i.test(query.trim()) ? query.trim().toLowerCase() : '');
+  const md5 = $derived(epubs && /^[0-9a-f]{32}$/i.test(query.trim()) ? query.trim().toLowerCase() : '');
   async function addFile() {
     const b = await act(() => api.post<any>('/books', { md5 }), 'Added the file');
     if (b) go(`book/${b.id}`);
@@ -279,8 +282,8 @@
 {#snippet bookActs(w: any)}
   {@const has = w.formats ?? []}
   <span class="acts">
-    {#if has.includes('epub')}<a class="btn small" href="#/book/{w.book_id}">EPUB wanted</a>{:else if w.on_shelf}<span class="chip ok" title="Already on Florilegium's shelf">On your shelf</span>{:else}<button class="btn small primary" onclick={() => addBook(w, ['epub'])}>EPUB</button>{/if}
-    {#if has.includes('audiobook')}<a class="btn small" href="#/book/{w.book_id}">Audiobook wanted</a>{:else}<button class="btn small" class:primary={!has.length && !w.on_shelf} onclick={() => addBook(w, ['audiobook'])}>Audiobook</button>{/if}
+    {#if has.includes('epub')}<a class="btn small" href="#/book/{w.book_id}">EPUB wanted</a>{:else if w.on_shelf}<span class="chip ok" title="Already on Florilegium's shelf">On your shelf</span>{:else if epubs}<button class="btn small primary" onclick={() => addBook(w, ['epub'])}>EPUB</button>{/if}
+    {#if has.includes('audiobook')}<a class="btn small" href="#/book/{w.book_id}">Audiobook wanted</a>{:else}<button class="btn small" class:primary={!has.length && !w.on_shelf && !epubs} onclick={() => addBook(w, ['audiobook'])}>Audiobook</button>{/if}
   </span>
 {/snippet}
 
@@ -351,11 +354,11 @@
     <div class="results">{#each albums.slice(artist ? ownAlbums : 0) as r (r.group.mbid)}{@render album(r)}{/each}</div>
   {/if}
 {:else if kind === 'books'}
-  {#if md5}<div class="card empty">That is the MD5 of a file. <button class="btn small primary" onclick={addFile}>Add the file as a book</button> Spool fetches it from Anna's Archive as it is named in the index, for a book Open Library has no entry of its own for.</div>
+  {#if md5}<div class="card empty">That is the MD5 of a file. <button class="btn small primary" onclick={addFile}>Add the file as a book</button> Spool fetches it as it is named where it is listed, for a book Open Library has no entry of its own for.</div>
   {:else if partErrors.books}<div class="card empty">{partErrors.books}</div>
   {:else if !books.length}<div class="card empty">Open Library has nothing for “{query.trim()}”.</div>
   {:else}
-    <p class="faint source">Books, from Open Library. The EPUB comes from Spool's index of Anna's Archive and goes to Florilegium; the audiobook comes from the indexers and goes to the audiobooks folder.</p>
+    <p class="faint source">Books, from Open Library. The audiobook comes from the indexers and goes to the audiobooks folder.{epubs ? ' The EPUB goes to Florilegium when that is set up.' : ''}</p>
     <div class="results">{#each books as w (w.ol_work)}{@render book(w)}{/each}</div>
   {/if}
 {:else}

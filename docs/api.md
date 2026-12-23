@@ -116,7 +116,7 @@ The routes the web app uses are open to other programs as well. A few that are u
 | `POST /api/queue/pause`, `POST /api/queue/resume` | Pause Spool, or set it going: while paused it starts nothing by itself and downloads wait, until resumed, through restarts. |
 | `GET /api/settings`, `PATCH /api/settings` | The settings, and changing some: send only those to change. A secret comes back blank, with `secrets` saying whether each is set; sent blank it is kept, sent as `null` it is cleared. A setting that does not exist, a value of the wrong kind, or settings that do not fit together (two locations sharing a folder, a profile that is not one) get `400` and change nothing. `locations` is every location, the main one first. |
 | `GET /api/setup` | What Spool still needs before it can work, each with whether it is done and where it is given. |
-| `POST /api/tasks/{name}` | Run a scheduled task now: `rss`, `backlog`, `refresh`, `scan`, `housekeeping`, `plex`, `anime`, `subtitles`, `music`, `music_wants`, `books`, `book_index`, `videos` or `lists`. |
+| `POST /api/tasks/{name}` | Run a scheduled task now: `rss`, `backlog`, `refresh`, `scan`, `housekeeping`, `plex`, `anime`, `subtitles`, `music`, `music_wants`, `books`, `videos` or `lists`, or a module's. |
 | `POST /api/titles/{id}/search` | Search for a title now. |
 | `POST /api/titles/{id}/scan` | Rescan a title's folder. |
 | `POST /api/titles/move` | Move titles to another location: `{"ids": [...], "location": id}`. The answer says how many were put in line and names those refused, each with the reason. |
@@ -125,4 +125,4 @@ The routes the web app uses are open to other programs as well. A few that are u
 | `GET /api/lookup/all?q=…` | Films and series by name, together, with what AniList says of any that are anime. |
 | `GET /api/collections` | The library's collections, each with its members, their roles and order, and what is missing. |
 | `GET /api/locations` | Each location, whether it can be reached, and what is on it. |
-| `GET /api/soulseek` | Whether Soulseek is signed in, or why not; how many files and folders are shared; what is being sent and how many wait. Each album in `GET /api/music/wants` that is coming from Soulseek has `soulseek`: whose it is, the bytes and files received, and its place in their queue. |
+| `GET /api/modules` | The modules this Spool was built with, none in the one published: what each is, its settings' names, its tasks and how it stands. `POST /api/modules/{id}/{task}` does a task now. An album in `GET /api/music/wants` that a module is downloading has `progress`. |

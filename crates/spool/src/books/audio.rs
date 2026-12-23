@@ -362,7 +362,7 @@ impl App {
             queries: vec![Query::Audiobook { text: format!("{} {surname}", short_title(&b.title).join(" ")) }],
             grade: &|r, _| grade(&r.title, r.size, &author, &b.title).and_then(|k| rank(&r.title, k)),
             none: "No audiobook of it found.",
-            soulseek: None,
+            source: None,
         };
         if let Some((k, _)) = self.hunt_search(&mut a.hunt, search).await? {
             a.kind = k;

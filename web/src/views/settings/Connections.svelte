@@ -5,13 +5,13 @@
   import { act, toast } from '../../lib/state.svelte';
   import { conf, loadSettings, saveSettings } from '../../lib/settings.svelte';
   import Secret from '../../components/Secret.svelte';
-  import { bytes } from '../../lib/format';
   import Usenet from './Usenet.svelte';
   import Indexers from './Indexers.svelte';
+  import Modules from './Modules.svelte';
 
   // What is typed into the secrets, until saved. A secret left blank is kept; one cleared is
   // sent as null.
-  const SECRETS = ['tmdb_api_key', 'plex_token', 'opensubtitles_api_key', 'opensubtitles_password', 'books.annas_key', 'books.florilegium_token', 'books.zlib_password', 'soulseek.password'];
+  const SECRETS = ['tmdb_api_key', 'plex_token', 'opensubtitles_api_key', 'opensubtitles_password', 'books.florilegium_token'];
   let typed = $state<Record<string, string>>(Object.fromEntries(SECRETS.map((k) => [k, ''])));
   let cleared = $state<Record<string, boolean>>(Object.fromEntries(SECRETS.map((k) => [k, false])));
   const secret = (k: string) => (cleared[k] ? null : typed[k] || undefined);
@@ -34,26 +34,11 @@
   }
   async function saveBooks() {
     const b = conf.g.books;
-    if (await saveSettings({ books: { languages: b.languages, florilegium_url: b.florilegium_url, zlib_email: b.zlib_email.trim(), annas_key: secret('books.annas_key'), florilegium_token: secret('books.florilegium_token'), zlib_password: secret('books.zlib_password') } })) forget(['books.annas_key', 'books.florilegium_token', 'books.zlib_password']);
+    if (await saveSettings({ books: { languages: b.languages, florilegium_url: b.florilegium_url, florilegium_token: secret('books.florilegium_token') } })) forget(['books.florilegium_token']);
   }
-  async function saveSoulseek() {
-    const s = conf.g.soulseek;
-    if (await saveSettings({ soulseek: { username: s.username.trim(), port: Number(s.port) || 2234, password: secret('soulseek.password') } })) {
-      forget(['soulseek.password']);
-      setTimeout(loadSoulseek, 2000);
-    }
-  }
-
-  // How Soulseek stands, looked at again while the page is open.
-  let slsk = $state<any>(null);
-  async function loadSoulseek() {
-    slsk = await api.get<any>('/soulseek').catch(() => null);
-  }
-  loadSoulseek();
-  $effect(() => {
-    const t = setInterval(loadSoulseek, 10000);
-    return () => clearInterval(t);
-  });
+  // Florilegium is for EPUBs, which need a module to come from. See Modules.svelte.
+  let epubs = $state(false);
+  api.get<{ status: any }>('/books').then((r) => (epubs = !!r.status?.epubs)).catch(() => {});
 
   async function saveSites() {
     await saveSettings({ video_cookies: conf.g.video_cookies.trim() });
@@ -128,46 +113,16 @@
     <form onsubmit={(e) => { e.preventDefault(); saveBooks(); }}>
       <fieldset class="card">
         <legend>Books</legend>
-        <Secret label="Anna's Archive key" set={set('books.annas_key')} bind:value={typed['books.annas_key']} bind:cleared={cleared['books.annas_key']} hint="From your account page on Anna's Archive, once you are a member." />
-        <div class="cols">
-          <label class="field">Z-Library email<input class="input" bind:value={g.books.zlib_email} autocomplete="off" /><span class="hint">Tried for a book that can't be had any other way, a few a day.</span></label>
-          <Secret label="Its password" set={set('books.zlib_password')} bind:value={typed['books.zlib_password']} bind:cleared={cleared['books.zlib_password']} />
-        </div>
-        <label class="field narrow">Languages<input class="input" bind:value={g.books.languages} placeholder="en" autocomplete="off" /><span class="hint">Language codes: <code>en</code>, or <code>en, el, grc, la</code> (three letters where a language has no two-letter code, as Ancient Greek, <code>grc</code>, has not). The book index keeps books in these alone, from its next build.</span></label>
-        <div class="cols">
+        <label class="field narrow">Languages<input class="input" bind:value={g.books.languages} placeholder="en" autocomplete="off" /><span class="hint">Language codes: <code>en</code>, or <code>en, el, grc, la</code> (three letters where a language has no two-letter code, as Ancient Greek, <code>grc</code>, has not).</span></label>
+        {#if epubs}<div class="cols">
           <label class="field">Florilegium<input class="input mono" bind:value={g.books.florilegium_url} placeholder="http://florilegium:8790" autocomplete="off" /><span class="hint">Books go onto its shelf and into its library. Without it they are kept in Spool.</span></label>
           <Secret label="Its token" set={set('books.florilegium_token')} bind:value={typed['books.florilegium_token']} bind:cleared={cleared['books.florilegium_token']} />
-        </div>
+        </div>{/if}
         <div><button class="btn primary">Save</button></div>
       </fieldset>
     </form>
 
-    <form onsubmit={(e) => { e.preventDefault(); saveSoulseek(); }}>
-      <fieldset class="card">
-        <legend>Soulseek</legend>
-        <p class="muted">Albums the indexers don't have are looked for in other people's shared folders. Your music folders are shared back, two uploads at a time.</p>
-        <div class="cols">
-          <label class="field">Username<input class="input" bind:value={g.soulseek.username} autocomplete="off" /></label>
-          <Secret label="Password" set={set('soulseek.password')} bind:value={typed['soulseek.password']} bind:cleared={cleared['soulseek.password']} />
-        </div>
-        <span class="hint">There is no sign-up: the first sign-in with a name nobody has taken makes the account. A forgotten password cannot be reset.</span>
-        <label class="field narrow">Port<input class="input mono" type="number" min="1024" max="65535" bind:value={g.soulseek.port} /><span class="hint">Forward this TCP port on the router to this machine so others can connect to Spool. It works without, reaching fewer people.</span></label>
-        {#if slsk?.on}
-          {@const s = slsk.status}
-          {#if s.problem}<div class="small"><span class="chip warn">{s.online ? 'Note' : 'Not signed in'}</span> {s.problem}</div>{/if}
-          {#if s.online}
-            <div class="small">
-              <span class="chip ok">Signed in</span>
-              Sharing {s.shared_files.toLocaleString()} files in {s.shared_folders.toLocaleString()} folders{s.uploading.length ? ` · sending ${s.uploading.length}` : ''}{s.queued_uploads ? `, ${s.queued_uploads} waiting` : ''}{s.uploaded ? ` · ${bytes(s.uploaded)} sent` : ''}
-            </div>
-            {#each s.uploading as u}<div class="faint small mono clamp">{u.user}: {u.name.split('\\').pop()} · {Math.round((100 * u.sent) / Math.max(1, u.size))}%</div>{/each}
-          {:else if !s.problem}
-            <div class="small faint">Signing in…</div>
-          {/if}
-        {/if}
-        <div><button class="btn primary">Save</button></div>
-      </fieldset>
-    </form>
+    <Modules />
 
     <form onsubmit={(e) => { e.preventDefault(); saveSites(); }}>
       <fieldset class="card">
@@ -195,9 +150,4 @@
 </div>
 
 <style>
-  .clamp {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
 </style>

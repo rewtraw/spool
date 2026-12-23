@@ -85,13 +85,13 @@ pub(super) async fn music_find_artist(State(app): State<App>, Query(f): Query<Fi
     Ok(Json(app.artist_lookup(f.q.trim()).await?))
 }
 
-/// An album wanted, with how its download from Soulseek stands when it comes from there.
+/// An album wanted, with how its download stands when a module is getting it.
 fn want_row(app: &App, w: &crate::music::want::Want) -> Value {
-    let soulseek = w.hunt.download().and_then(|job| app.soulseek_progress(job));
+    let from = w.hunt.download().and_then(|job| app.modules.owner(job)?.albums()?.progress(job));
     let mut want = json!(w);
     // The folders kept to try are many files each: a browser is told how many there are.
-    want["soulseek_left"] = json!(w.hunt.soulseek_left.len());
-    json!({"want": want, "cover": w.cover(), "soulseek": soulseek})
+    want["source_left"] = json!(w.hunt.source_left.len());
+    json!({"want": want, "cover": w.cover(), "progress": from})
 }
 
 pub(super) async fn music_wants(State(app): State<App>) -> R<Value> {

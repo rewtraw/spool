@@ -1,5 +1,5 @@
-//! Whether a file is an EPUB that can be read, and what it says it is. A file from Anna's
-//! Archive is the file its MD5 names, but not always the book the catalogue says: the
+//! Whether a file is an EPUB that can be read, and what it says it is. A file is
+//! not always the book the list it came from says: the
 //! check is that it opens, is not locked by DRM, has the text its contents list, and names
 //! itself as the book wanted.
 

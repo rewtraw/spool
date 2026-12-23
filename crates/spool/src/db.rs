@@ -760,7 +760,7 @@ const MIGRATIONS: &[&str] = &[
     "#,
     r#"
     -- A book is known by its Open Library work, or, when Open Library has none of its own, by
-    -- the file of Anna's Archive it was added from, as md5:<hash>.
+    -- the file it was added from, as md5:<hash>.
     ALTER TABLE books RENAME COLUMN ol_work TO key;
     "#,
     r#"

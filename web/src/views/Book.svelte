@@ -1,7 +1,7 @@
 <script lang="ts">
-  // One book: where it stands, the files the index offers for it, and what can be done.
-  // Spool finds an EPUB of it in its index of Anna's Archive, downloads it, checks it and
-  // hands it to Florilegium; or a PDF, when there is no EPUB, which Florilegium converts.
+  // One book: where it stands, the files offered for it, and what can be done.
+  // An EPUB comes from a module, when this Spool has one that gets them, and goes on to
+  // Florilegium; or a PDF, when there is no EPUB, which Florilegium converts.
   import { api, type Book, type Candidate } from '../lib/api';
   import { act, go, toast } from '../lib/state.svelte';
   import { ago, bytes, clock } from '../lib/format';
@@ -11,6 +11,7 @@
   let b = $state<Book | null>(null);
   let failed = $state(false);
   let florilegium = $state(false);
+  let epubs = $state(false);
   let showFiles = $state(false);
   let md5 = $state('');
   let noCover = $state(false);
@@ -28,7 +29,7 @@
   // The page is made anew for each book (see App), so this is asked once.
   const readKept = () => api.get<{ position: number }>(`/books/${id}/listen`).then((r) => (kept = r.position), () => {});
   readKept();
-  api.get<{ status: any }>('/books').then((r) => (florilegium = !!r.status?.florilegium)).catch(() => {});
+  api.get<{ status: any }>('/books').then((r) => ((florilegium = !!r.status?.florilegium), (epubs = !!r.status?.epubs))).catch(() => {});
 
   // While it is on its way, look again every few seconds.
   $effect(() => {
@@ -110,7 +111,7 @@
       <div class="row wrap actions">
         {#if b.audio?.state === 'have'}<button class="btn small primary" onclick={() => b && playBook(b)}>{kept > 10 ? `Listen from ${clock(kept)}` : 'Listen'}</button>{/if}
         {#if !b.audio}<button class="btn small" onclick={wantAudio}>Want the audiobook</button>{/if}
-        {#if !b.epub}<button class="btn small" onclick={wantEpub}>Want the EPUB</button>{/if}
+        {#if !b.epub && epubs}<button class="btn small" onclick={wantEpub}>Want the EPUB</button>{/if}
         {#if b.epub && (b.state === 'wanted' || b.state === 'choose')}<button class="btn small" onclick={retry}>Look again</button>{/if}
         {#if b.file}<a class="btn small" href="/api/books/{b.id}/file">Download {b.file.endsWith('.pdf') ? 'PDF' : 'EPUB'}</a>{/if}
         {#if b.file && florilegium && (b.state !== 'sending' || b.conversion)}<button class="btn small" onclick={resend}>{b.receipt ? 'Send again' : 'Send to Florilegium'}</button>{/if}
@@ -157,7 +158,7 @@
   {/if}
 
   {#if b.state === 'choose' || showFiles}
-    <div class="section-title">Files in the index</div>
+    <div class="section-title">Files</div>
     {#if b.candidates.length}
       <div class="card scroll-x">
         <table class="table">
@@ -165,7 +166,7 @@
           <tbody>
             {#each b.candidates as c, i (c.md5)}
               <tr>
-                <td><div class="break name">{c.title}</div><div class="faint small">{c.author || 'No author given'}{c.by_id ? ' · ISBN matches' : ''}</div>{#if c.publisher || c.edition}<div class="faint small break">{[c.publisher, c.edition].filter(Boolean).join(' · ')}</div>{/if}{#if c.problems?.length}<div class="small warn" title="Anna's Archive found this wrong with the file, so it is never taken without asking">Flagged: {c.problems.join(', ').replaceAll('_', ' ')}</div>{/if}</td>
+                <td><div class="break name">{c.title}</div><div class="faint small">{c.author || 'No author given'}{c.by_id ? ' · ISBN matches' : ''}</div>{#if c.publisher || c.edition}<div class="faint small break">{[c.publisher, c.edition].filter(Boolean).join(' · ')}</div>{/if}{#if c.problems?.length}<div class="small warn" title="The source found this wrong with the file, so it is never taken without asking">Flagged: {c.problems.join(', ').replaceAll('_', ' ')}</div>{/if}</td>
                 <td style="white-space:nowrap">{c.format === 'pdf' ? 'PDF' : 'EPUB'}</td>
                 <td class="muted">{c.lang || '?'}</td>
                 <td class="muted">{c.year || '?'}</td>
@@ -178,10 +179,10 @@
         </table>
       </div>
     {:else}
-      <div class="card empty">The index offers no files for it.</div>
+      <div class="card empty">No files are offered for it.</div>
     {/if}
     <form class="row md5" onsubmit={(e) => { e.preventDefault(); choose(md5); }}>
-      <input class="input mono grow" placeholder="Or an MD5 from Anna's Archive" bind:value={md5} aria-label="MD5 of a file" />
+      <input class="input mono grow" placeholder="Or a file's MD5" bind:value={md5} aria-label="MD5 of a file" />
       <button class="btn small" disabled={md5.trim().length !== 32}>Download</button>
     </form>
     {#if b.turned_down.length}

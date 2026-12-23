@@ -192,8 +192,8 @@ pub struct Inner {
     pub paused_applied: std::sync::atomic::AtomicBool,
     /// Where OpenSubtitles' API is. Tests put a stand-in here.
     pub opensubtitles_api: Mutex<String>,
-    /// The Soulseek client, with the account it was started with. See [`crate::soulseek`].
-    pub soulseek: Mutex<Option<(crate::soulseek::SoulseekSettings, spool_slsk::Client)>>,
+    /// What this Spool was built with beside itself. See [`crate::modules`].
+    pub modules: crate::modules::Modules,
     /// How many subtitles OpenSubtitles will still hand over today, and when that starts
     /// again, as it last said.
     pub subtitle_allowance: Mutex<Option<(i64, i64)>>,
@@ -466,6 +466,11 @@ impl App {
     /// As [`start`], asking for film and series details at the given addresses (TMDB's, then
     /// TVmaze's) in place of the real ones.
     pub async fn start_with(data_dir: &Path, db: Db, sources: Option<(&str, &str)>) -> anyhow::Result<App> {
+        Self::start_with_modules(data_dir, db, sources, Default::default()).await
+    }
+
+    /// As [`start_with`], with modules put in. See [`crate::modules`].
+    pub async fn start_with_modules(data_dir: &Path, db: Db, sources: Option<(&str, &str)>, modules: crate::modules::Modules) -> anyhow::Result<App> {
         let sessions: HashMap<String, i64> = db.get_setting("sessions");
         let settings = Settings::new(db.clone());
         // A password kept as typed, from before passwords were hashed or carried over from
@@ -501,7 +506,7 @@ impl App {
             (meta.anilist_base, meta.anime_ids_url) = (format!("{tvmaze}/anilist"), format!("{tvmaze}/anime-ids.json"));
         }
         let (events, _) = broadcast::channel(1024);
-        let books = crate::books::Books::new(data_dir, &db);
+        let books = crate::books::Books::new(data_dir);
         let music = crate::music::Music::new(&db);
         let app = App(Arc::new(Inner {
             db,
@@ -539,7 +544,7 @@ impl App {
             space_blocked: Mutex::new(HashMap::new()),
             subtitle_login: Mutex::new(None),
             opensubtitles_api: Mutex::new("https://api.opensubtitles.com/api/v1".into()),
-            soulseek: Mutex::new(None),
+            modules,
             paused_applied: std::sync::atomic::AtomicBool::new(settings_paused),
             subtitle_allowance: Mutex::new(None),
             dialogue: crate::dialogue::Index::open(&data_dir.join("dialogue.db"))?,
@@ -558,6 +563,10 @@ impl App {
             videos: Default::default(),
         }));
         app.reload_players();
+        app.carry_over_modules()?;
+        for m in app.modules.iter() {
+            m.start(&app);
+        }
         Ok(app)
     }
 

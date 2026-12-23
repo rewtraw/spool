@@ -29,14 +29,16 @@ impl App {
             "subtitles" => self.subtitle_sweep().await,
             "anime" => self.anime_sweep().await,
             "books" => self.books_task().await,
-            "book_index" => self.book_index_task(false).await,
             "music" => self.music_scan().await,
             "music_wants" => self.music_wants_task().await,
             "videos" => self.videos_task().await,
             "lists" => self.lists_task().await,
             "plex" if !self.settings.general().plex_ready() => Ok("skipped: Plex is not set up, or is turned off".into()),
             "plex" => self.plex_sync().await,
-            other => Err(anyhow::anyhow!("unknown task {other}")),
+            other => match self.run_module_task(other, false).await {
+                Some(r) => r,
+                None => Err(anyhow::anyhow!("unknown task {other}")),
+            },
         };
         let message = match result {
             Ok(m) => m,
@@ -236,7 +238,7 @@ impl App {
     pub fn spawn_scheduler(&self) {
         // Downloads: react to events, and sweep periodically in case one was missed.
         self.spawn_tracker();
-        self.sync_soulseek();
+        self.modules.iter().for_each(|m| m.sync(self));
         self.listen_for_spools();
         let app = self.clone();
         tokio::spawn(async move {
@@ -268,10 +270,21 @@ impl App {
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_secs(20)).await;
             let mut last: std::collections::HashMap<&str, i64> = Default::default();
+            let of_modules: Vec<crate::modules::Task> = app.modules.iter().flat_map(|m| m.tasks()).collect();
             loop {
                 app.catch_up_pause();
                 let g = app.settings.general();
                 let due = |name: &str, every_minutes: i64, last: &std::collections::HashMap<&str, i64>| now() - last.get(name).copied().unwrap_or(0) >= every_minutes * 60;
+                for t in &of_modules {
+                    if due(t.name, t.every_minutes, &last) {
+                        last.insert(t.name, now());
+                        let (app, name) = (app.clone(), t.name);
+                        // It may take hours, and does not hold up the rest.
+                        tokio::spawn(async move {
+                            app.run_task(name).await;
+                        });
+                    }
+                }
                 for (name, every) in [
                     ("rss", crate::settings::fixed::RSS_MINUTES),
                     ("backlog", crate::settings::fixed::BACKLOG_MINUTES),
@@ -281,7 +294,6 @@ impl App {
                     ("subtitles", 6 * 60),
                     ("anime", 24 * 60),
                     ("books", 15),
-                    ("book_index", 24 * 60),
                     ("music", 6 * 60),
                     ("music_wants", 15),
                     ("videos", 60),
@@ -292,9 +304,8 @@ impl App {
                     }
                     if due(name, every, &last) {
                         last.insert(name, now());
-                        if matches!(name, "book_index" | "books" | "music" | "music_wants" | "videos" | "lists") {
-                            // Building the book index takes hours and fetching books minutes:
-                            // neither holds up the rest.
+                        if matches!(name, "books" | "music" | "music_wants" | "videos" | "lists") {
+                            // Fetching these takes minutes, and does not hold up the rest.
                             let app = app.clone();
                             tokio::spawn(async move {
                                 app.run_task(name).await;

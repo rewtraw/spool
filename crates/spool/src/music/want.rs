@@ -237,11 +237,11 @@ const LOSSLESS: &[&str] = &["flac", "wav", "aiff", "aif", "wv", "ape"];
 /// Lossy files' kinds, graded by their bitrate.
 const LOSSY: &[&str] = &["mp3", "m4a", "aac", "ogg", "opus"];
 
-/// What someone's folder on Soulseek would give, or None when it is not the album or not good
+/// What a folder someone shares would give, or None when it is not the album or not good
 /// enough. Its path names the album, as a release's name does, or as a folder of its own
 /// inside one named for the artist ("Can\1972 - Tago Mago [FLAC]"); its audio is all FLAC or
 /// all 320k; and it has as many tracks as the album, give or take a bonus track or two.
-pub fn grade_folder(f: &spool_slsk::Folder, artist: &str, album: &str, tracks: Option<(u32, u32)>) -> Option<Grade> {
+pub fn grade_folder(f: &crate::modules::Folder, artist: &str, album: &str, tracks: Option<(u32, u32)>) -> Option<Grade> {
     let parts: Vec<&str> = f.path.split('\\').filter(|p| !p.is_empty()).collect();
     let last = parts.last()?;
     let near = parts[parts.len().saturating_sub(3)..].join(" ");
@@ -310,7 +310,7 @@ pub fn grade_folder(f: &spool_slsk::Folder, artist: &str, album: &str, tracks: O
     if !named && !loosely() {
         return None;
     }
-    let audio: Vec<&spool_slsk::FileEntry> = f.files.iter().map(|(e, _)| e).filter(|e| LOSSLESS.contains(&e.extension().as_str()) || LOSSY.contains(&e.extension().as_str())).collect();
+    let audio: Vec<&crate::modules::FileEntry> = f.files.iter().map(|(e, _)| e).filter(|e| LOSSLESS.contains(&e.extension().as_str()) || LOSSY.contains(&e.extension().as_str())).collect();
     if audio.is_empty() || audio.iter().any(|e| e.size < 200_000) {
         return None;
     }
@@ -331,7 +331,7 @@ pub fn grade_folder(f: &spool_slsk::Folder, artist: &str, album: &str, tracks: O
 }
 
 /// A name that can be a folder: no slashes, colons and the like, and not too long.
-pub(crate) fn folder_safe(s: &str) -> String {
+pub fn folder_safe(s: &str) -> String {
     let s: String = s.chars().map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() { ' ' } else { c }).collect();
     let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
     let s = s.trim_matches(['.', ' ']).to_string();
@@ -503,7 +503,7 @@ impl App {
         }
         let names = album_names(&w.title);
         let (artist, title, tracks) = (w.artist.clone(), w.title.clone(), w.tracks);
-        let by_folder = |f: &spool_slsk::Folder| names.iter().find_map(|name| grade_folder(f, &artist, name, tracks));
+        let by_folder = |f: &crate::modules::Folder| names.iter().find_map(|name| grade_folder(f, &artist, name, tracks));
         let search = Search {
             what: "album",
             name: &title,
@@ -512,7 +512,7 @@ impl App {
             queries: names.iter().map(|name| Query::Music { text: words(&format!("{} {name}", main_artist(&artist))).join(" ") }).collect(),
             grade: &|r, n| grade(&r.title, r.size, &artist, &names[n]),
             none: "No FLAC or 320k release found.",
-            soulseek: Some(crate::soulseek::Look { query: words(&format!("{} {title}", main_artist(&artist))).join(" "), grade: &by_folder }),
+            source: Some(crate::hunt::Beyond { query: words(&format!("{} {title}", main_artist(&artist))).join(" "), grade: &by_folder, rank: |g| g as i32 }),
         };
         if let Some(g) = self.hunt_search(&mut w.hunt, search).await? {
             w.grade = g;
@@ -655,13 +655,13 @@ mod tests {
         assert_eq!(grade("Alice Coltrane - Journey In Satchidananda (1971) [FLAC]", 300 * mb, "Alice Coltrane featuring Pharoah Sanders", "Journey in Satchidananda"), Some(Grade::Flac));
     }
 
-    fn folder(path: &str, files: &[(&str, u64, Option<u32>)]) -> spool_slsk::Folder {
-        let files = files.iter().map(|(name, size, bitrate)| (spool_slsk::FileEntry { path: format!("{path}\\{name}"), size: *size, bitrate: *bitrate, ..Default::default() }, name.to_string())).collect();
-        spool_slsk::Folder { user: "u".into(), path: path.into(), files, ..Default::default() }
+    fn folder(path: &str, files: &[(&str, u64, Option<u32>)]) -> crate::modules::Folder {
+        let files = files.iter().map(|(name, size, bitrate)| (crate::modules::FileEntry { path: format!("{path}\\{name}"), size: *size, bitrate: *bitrate, ..Default::default() }, name.to_string())).collect();
+        crate::modules::Folder { user: "u".into(), path: path.into(), files, ..Default::default() }
     }
 
     #[test]
-    fn folders_on_soulseek_are_graded_by_their_path_and_files() {
+    fn folders_people_share_are_graded_by_their_path_and_files() {
         let mb = 1 << 20;
         let flac = [("01 Paperhouse.flac", 30 * mb, None), ("02 Mushroom.flac", 30 * mb, None), ("cover.jpg", mb, None)];
         let g = |path: &str| grade_folder(&folder(path, &flac), "Can", "Tago Mago", Some((2, 3)));
