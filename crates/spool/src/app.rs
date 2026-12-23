@@ -215,6 +215,9 @@ pub struct Inner {
     pub home: Mutex<Option<Vec<crate::link::Net>>>,
     /// Where players are being served, or why they are not.
     pub player_status: Mutex<String>,
+    /// How everything stood when last looked at. See [`crate::health`].
+    pub health: Mutex<crate::health::Kept>,
+    pub(crate) health_looking: std::sync::atomic::AtomicBool,
     /// Releases being sent to the downloader right now, keyed by title and release name.
     pub grabbing: Mutex<HashSet<(i64, String)>>,
     /// Jobs the user resumed by hand after Spool held them for lack of disk space.
@@ -555,6 +558,8 @@ impl App {
             player_library_compact: Mutex::new(None),
             home: Mutex::new(None),
             player_status: Mutex::new(String::new()),
+            health: Default::default(),
+            health_looking: Default::default(),
             grabbing: Mutex::new(HashSet::new()),
             waiting_for_space: Mutex::new(HashSet::new()),
             art_fetches: tokio::sync::Semaphore::new(6),
@@ -838,7 +843,7 @@ pub fn disk_needed<const N: usize>(folders: [&str; N], known: &str) -> String {
 
 /// Whether Spool runs in a container, where a folder that was not shared with it is only the
 /// container's own, and goes when the container does.
-fn in_a_container() -> bool {
+pub(crate) fn in_a_container() -> bool {
     Path::new("/.dockerenv").exists() || Path::new("/run/.containerenv").exists()
 }
 

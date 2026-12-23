@@ -6047,3 +6047,131 @@ async fn without_a_module_books_are_audiobooks() {
     let (status, said) = call(&api, "POST", "/api/books", json!({"ol_work": "OL1W", "formats": ["epub"]})).await;
     assert!(status >= 400 && said.to_string().contains("nowhere to get an EPUB"), "{status} {said}");
 }
+
+/// The check of one thing in what `/api/health` answers.
+fn stands(report: &serde_json::Value, id: &str) -> serde_json::Value {
+    report["checks"].as_array().unwrap().iter().find(|c| c["id"] == id).cloned().unwrap_or(serde_json::Value::Null)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn health_says_what_does_not_work_and_what_puts_it_right() {
+    use serde_json::{json, Value};
+    let w = World::new(Mode::Active).await;
+    let api = spool::api::router(w.app.clone());
+    let ix = w.app.db.indexers().unwrap()[0].clone();
+    let (code, all) = call(&api, "POST", "/api/health/check", Value::Null).await;
+    assert_eq!(code, 200, "{all}");
+    assert_eq!(stands(&all, "location:0")["state"], "good", "{all}");
+    assert_eq!(stands(&all, "server:main")["line"], "Signed in. Up to 4 connections.", "{all}");
+    assert_eq!(stands(&all, &format!("indexer:{}", ix.id))["state"], "good", "{all}");
+    let tmdb = stands(&all, "tmdb");
+    assert_eq!((&tmdb["state"], &tmdb["fix"]["go"]["href"]), (&json!("todo"), &json!("#/home")), "{all}");
+    assert!(stands(&all, "location:0")["fix"].is_null(), "nothing is offered for what works");
+
+    // The films' folder goes, an indexer loses its key, and a task fails.
+    std::fs::rename(w.root.join("Movies"), w.root.join("Gone")).unwrap();
+    let mut bad = ix.clone();
+    bad.api_key = String::new();
+    w.app.db.save_indexer(&mut bad).unwrap();
+    w.indexer.lock().refuses = Some("Missing parameter (apikey)".into());
+    assert!(w.app.task_start("videos", "Looking"));
+    w.app.task_end("videos", "Failed: the site did not answer");
+    let (_, all) = call(&api, "POST", "/api/health/check", Value::Null).await;
+    let library = stands(&all, "location:0");
+    assert!(library["state"] == "bad" && library["line"].as_str().unwrap().contains("Movies is not there"), "{all}");
+    assert_eq!(stands(&all, &format!("indexer:{}", ix.id))["state"], "bad", "{all}");
+    assert_eq!(stands(&all, "task:videos")["fix"]["run"]["task"], "videos", "{all}");
+    let (_, status) = call(&api, "GET", "/api/status", Value::Null).await;
+    assert!(status["problems"].as_u64().unwrap() >= 2, "{status}");
+    // Every task that is offered can be run.
+    assert_eq!(call(&api, "POST", "/api/tasks/lists", Value::Null).await.0, 200);
+    assert_eq!(call(&api, "POST", "/api/tasks/nonsense", Value::Null).await.0, 404);
+
+    std::fs::rename(w.root.join("Gone"), w.root.join("Movies")).unwrap();
+    let (_, all) = call(&api, "GET", "/api/health", Value::Null).await;
+    assert_eq!(stands(&all, "location:0")["state"], "good", "{all}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_spool_is_set_going_from_its_home_page() {
+    use serde_json::{json, Value};
+    let w = World::new(Mode::Active).await;
+    let api = spool::api::router(w.app.clone());
+    let given = |v: &Value, id: &str| v["items"].as_array().unwrap().iter().find(|i| i["id"] == id).unwrap()["given"].clone();
+    // Nothing given yet.
+    let ix = w.app.db.indexers().unwrap()[0].clone();
+    w.app.db.delete_indexer(ix.id).unwrap();
+    w.app.settings.update(|g| { let m = g.main_mut(); m.movie_root.clear(); m.series_root.clear(); g.downloads_dir.clear(); Ok(()) }).unwrap();
+    let (_, s) = call(&api, "GET", "/api/setup", Value::Null).await;
+    assert_eq!((given(&s, "library"), given(&s, "indexer"), given(&s, "usenet")), (json!(false), json!(false), json!(true)), "{s}");
+    assert_eq!(stands(&call(&api, "GET", "/api/health", Value::Null).await.1, "location:0")["state"], "todo");
+
+    // The library's folder is chosen from the ones there are.
+    let at = w.root.to_string_lossy().to_string();
+    let (code, look) = call(&api, "GET", &format!("/api/folders?at={at}"), Value::Null).await;
+    assert_eq!(code, 200, "{look}");
+    assert_eq!(look["plan"]["movie_root"], json!({"path": format!("{at}/Movies"), "there": true}), "{look}");
+    assert_eq!(look["plan"]["video_root"]["there"], false);
+
+    // An indexer is tried before it is saved, refusing at first.
+    w.indexer.lock().refuses = Some("Incorrect user credentials".into());
+    let (_, no) = call(&api, "POST", "/api/indexers/test", json!({"name": "New", "url": ix.url, "api_key": "wrong"})).await;
+    assert_eq!(no["ok"], false, "{no}");
+    w.indexer.lock().refuses = None;
+    let (_, yes) = call(&api, "POST", "/api/indexers/test", json!({"name": "New", "url": ix.url, "api_key": ix.api_key})).await;
+    assert_eq!(yes["ok"], true, "{yes}");
+    assert!(w.app.db.indexers().unwrap().is_empty(), "trying one saves nothing");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_library_is_brought_from_radarr_though_its_paths_are_its_own() {
+    use axum::{extract::Path as P, http::{HeaderMap, StatusCode}, Json};
+    use serde_json::{json, Value};
+    // A stand-in for Radarr in a container, where the films are under /films.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let radarr = format!("http://{}", listener.local_addr().unwrap());
+    let router = axum::Router::new().route("/api/v3/{*what}", get(|P(what): P<String>, h: HeaderMap| async move {
+        if h.get("x-api-key").is_none_or(|k| k != "right") {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        Ok(Json(match what.as_str() {
+            "rootfolder" => json!([{"path": "/films/"}]),
+            "movie" => json!([
+                {"title": "Heat", "year": 1995, "tmdbId": 949, "path": "/films/Heat (1995)", "hasFile": true, "monitored": true, "qualityProfileId": 1},
+                {"title": "Ran", "year": 1985, "tmdbId": 11645, "path": "/films/Ran (1985)", "hasFile": false, "monitored": true, "qualityProfileId": 1},
+            ]),
+            w if w.starts_with("config/") => json!({}),
+            _ => json!([]),
+        }))
+    }));
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    let w = World::new(Mode::Active).await;
+    let api = spool::api::router(w.app.clone());
+    let from = |key: &str, folders: Value| json!({"radarr": {"url": radarr, "key": key}, "folders": folders});
+    let (code, said) = call(&api, "POST", "/api/bring/plan", from("wrong", json!({}))).await;
+    assert!(code == 400 && said.to_string().contains("did not take that key"), "{said}");
+    // Its films are nowhere Spool can guess: nothing is brought until it is told.
+    let (_, plan) = call(&api, "POST", "/api/bring/plan", from("right", json!({}))).await;
+    assert_eq!((&plan["movies"], &plan["shelves"][0]["here"]), (&json!(2), &Value::Null), "{plan}");
+    let (code, said) = call(&api, "POST", "/api/bring", from("right", json!({}))).await;
+    assert!(code == 400 && said.to_string().contains("say where that folder is"), "{said}");
+    assert!(w.app.db.titles(None).unwrap().is_empty());
+
+    let here = w.root.join("Movies").to_string_lossy().to_string();
+    std::fs::create_dir_all(w.root.join("Movies/Heat (1995)")).unwrap();
+    let told = from("right", json!({"/films": here}));
+    let (_, plan) = call(&api, "POST", "/api/bring/plan", told.clone()).await;
+    assert_eq!(plan["shelves"][0]["here"], json!(here), "{plan}");
+    let (code, said) = call(&api, "POST", "/api/bring", told).await;
+    assert_eq!(code, 200, "{said}");
+    for _ in 0..100 {
+        if w.app.tasks.lock().get("import").is_some_and(|t| !t.running) { break; }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let message = w.app.tasks.lock().get("import").unwrap().last_message.clone();
+    assert!(message.starts_with("Brought over 2 films"), "{message}");
+    let heat = w.app.db.titles(None).unwrap().into_iter().find(|t| t.title == "Heat").unwrap();
+    assert_eq!(heat.path, format!("{here}/Heat (1995)"));
+    assert!(w.app.paused(), "left paused, as Radarr may still be at work");
+}

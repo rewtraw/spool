@@ -3,10 +3,12 @@
 pub mod acquire;
 pub mod adopt;
 pub mod anime;
+pub mod begin;
 pub mod books;
 pub mod music;
 pub mod videos;
 pub mod lists;
+pub mod health;
 pub mod hunt;
 pub mod api;
 pub mod app;

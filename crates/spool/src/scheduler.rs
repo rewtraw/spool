@@ -6,6 +6,9 @@ use crate::db::now;
 use crate::models::Kind;
 use std::time::Duration;
 
+/// What Spool does by itself, and can be asked to do now. Modules have more of their own.
+pub const TASKS: &[&str] = &["rss", "backlog", "refresh", "scan", "housekeeping", "plex", "smaller", "subtitles", "anime", "books", "music", "music_wants", "videos", "lists"];
+
 impl App {
     /// Run a named task unless it is already running.
     pub async fn run_task(&self, name: &str) -> String {
@@ -240,6 +243,7 @@ impl App {
         self.spawn_tracker();
         self.modules.iter().for_each(|m| m.sync(self));
         self.listen_for_spools();
+        self.spawn_health();
         let app = self.clone();
         tokio::spawn(async move {
             let mut volume_was_ok = true;

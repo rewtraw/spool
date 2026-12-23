@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, LazyLock};
 
-fn find_tool(configured: &str, names: &[&str]) -> Option<PathBuf> {
+/// Where a program is: the path set for it, or the first of its names on the search path or
+/// where package managers put things.
+pub fn find_tool(configured: &str, names: &[&str]) -> Option<PathBuf> {
     if !configured.is_empty() {
         let p = PathBuf::from(configured);
         return p.is_file().then_some(p);

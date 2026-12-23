@@ -206,7 +206,7 @@ pub fn parse_sab_servers(ini: &str) -> Vec<spool_nntp::ServerConfig> {
 }
 
 impl App {
-    async fn arr(&self, base: &(String, String), path: &str) -> Result<Value> {
+    pub(crate) async fn arr(&self, base: &(String, String), path: &str) -> Result<Value> {
         let url = format!("{}/api/v3/{path}", base.0.trim_end_matches('/'));
         let r = self.http.get(&url).header("X-Api-Key", &base.1).timeout(std::time::Duration::from_secs(120)).send().await.map_err(|e| anyhow!("{}", e.without_url()))?;
         if !r.status().is_success() {
@@ -278,7 +278,8 @@ impl App {
         let mut report = Report::default();
         let map_path = |p: &str| -> String {
             for (from, to) in &o.path_map {
-                if let Some(rest) = p.strip_prefix(from.as_str()) {
+                // The whole of a folder's name: /movies is not the start of /movies4k.
+                if let Some(rest) = p.strip_prefix(from.trim_end_matches('/')).filter(|r| r.is_empty() || r.starts_with('/')) {
                     return format!("{}{}", to.trim_end_matches('/'), rest);
                 }
             }

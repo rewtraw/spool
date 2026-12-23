@@ -15,6 +15,7 @@
   import Album from './views/Album.svelte';
   import BookView from './views/Book.svelte';
   import Wanted from './views/Wanted.svelte';
+  import Health from './views/Health.svelte';
   import Player from './components/Player.svelte';
 
   const nav = [
@@ -131,9 +132,9 @@
         <div class="who"><span class="truncate">{app.me.name}</span><button class="link" onclick={signOut}>Sign out</button></div>
       {/if}
       {#if app.status && app.manages}
-        <div class="mode" class:paused={app.status.paused} title={app.status.paused ? 'Noting what it would fetch, and fetching nothing by itself.' : 'Finding, downloading and filing.'}>
-          <i></i>{app.status.paused ? 'Paused' : 'Running'}
-        </div>
+        <a class="mode" href="#/health" class:paused={app.status.paused} class:bad={app.status.problems} aria-current={route.view === 'health' ? 'page' : undefined} title={app.status.paused ? 'Noting what it would fetch, and fetching nothing by itself. See how everything stands.' : 'See how everything stands.'}>
+          <i></i>{app.status.problems ? `${app.status.problems} ${app.status.problems === 1 ? 'problem' : 'problems'}` : app.status.paused ? 'Paused' : 'Running'}
+        </a>
       {/if}
     </nav>
 
@@ -154,6 +155,7 @@
       {:else if route.view === 'discover'}<Discover />
       {:else if route.view === 'activity'}<Activity />
       {:else if route.view === 'archive'}<Archive />
+      {:else if route.view === 'health'}<Health />
       {:else if route.view === 'settings'}<Settings />
       {:else}<div class="empty">Nothing here. <a href="#/home">Go home</a></div>{/if}
     </main>
@@ -279,6 +281,14 @@
   }
   .mode.paused i {
     background: var(--warn);
+  }
+  .mode.bad i {
+    background: var(--bad);
+  }
+  @media (hover: hover) {
+    .mode:hover {
+      color: var(--text);
+    }
   }
   main {
     /* Added to the home screen, the page runs under the status bar and beside the notch. */

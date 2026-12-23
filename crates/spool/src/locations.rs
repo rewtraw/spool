@@ -23,7 +23,7 @@ impl Location {
     }
 
     /// How deep inside this location a folder is: the length of the library folder holding it.
-    fn holds(&self, path: &str) -> Option<usize> {
+    pub(crate) fn holds(&self, path: &str) -> Option<usize> {
         [&self.movie_root, &self.series_root, &self.video_root].into_iter().filter(|r| !r.is_empty() && Path::new(path).starts_with(r)).map(|r| r.len()).max()
     }
 }

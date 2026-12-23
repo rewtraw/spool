@@ -328,6 +328,8 @@ async fn status(State(app): State<App>) -> R<Value> {
         "attention": app.db.attention(false)?.len(),
         "asks": app.asks_waiting(),
         "warnings": warnings,
+        // As last looked at, for the light beside the menu.
+        "problems": app.health.lock().report.count(crate::health::State::Bad),
         "tasks": app.tasks.lock().clone(),
     })))
 }
@@ -497,6 +499,11 @@ fn api_routes() -> Router<App> {
         .route("/api/modules/{id}/{task}", post(run_module))
         .route("/api/settings/mcp", get(mcp_status).post(mcp_access))
         .route("/api/setup", get(setup))
+        .route("/api/health", get(health))
+        .route("/api/health/check", post(health_check))
+        .route("/api/folders", get(folders))
+        .route("/api/bring/plan", post(bring_plan))
+        .route("/api/bring", post(bring))
         .route("/api/settings/servers", get(get_servers).put(put_servers))
         .route("/api/servers/test", post(test_server))
         .route("/api/profiles", get(list_profiles).post(save_profile))
@@ -504,6 +511,7 @@ fn api_routes() -> Router<App> {
         .route("/api/qualities", get(qualities))
         .route("/api/profiles/fit", get(profile_fit))
         .route("/api/indexers", get(list_indexers).post(save_indexer))
+        .route("/api/indexers/test", post(try_indexer))
         .route("/api/indexers/{id}", put(save_indexer).delete(delete_indexer))
         .route("/api/indexers/{id}/test", post(test_indexer))
         .route("/api/tasks/{name}", post(run_task))

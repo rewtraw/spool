@@ -1,6 +1,6 @@
 <script lang="ts">
-  // What Spool still needs before it can work, each with where to give it. Shown until it is
-  // all done; the optional ones are listed but do not keep it showing.
+  // What Spool still needs before it can work, over the settings. Home is where it is given most
+  // easily; each is here too, where the settings for it are.
   import { api } from '../lib/api';
   import { app } from '../lib/state.svelte';
 
@@ -13,12 +13,12 @@
 
 {#if setup && !setup.ready}
   <div class="card setup">
-    <b>Getting Spool ready</b>
+    <div class="row wrap"><b class="grow">Getting Spool ready</b><a class="todo small" href="#/home">Do it from Home</a></div>
     <ol>
       {#each setup.items as i (i.id)}
         <li class:done={i.done}>
           <span class="tick" aria-hidden="true">{i.done ? '✓' : ''}</span>
-          <span class="grow">{#if i.done}{i.label}{:else}<a class="todo" href={i.href}>{i.label}</a>{#if i.optional}<span class="faint">{' · '}optional</span>{/if}{#if i.detail}<span class="faint small">{' · '}{i.detail}</span>{/if}{/if}</span>
+          <span class="grow">{#if i.done}{i.label}{:else}<a class="todo" href={i.href}>{i.label}</a>{#if i.detail}<span class="faint small">{' · '}{i.detail}</span>{/if}{/if}</span>
         </li>
       {/each}
     </ol>

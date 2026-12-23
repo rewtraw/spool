@@ -1,5 +1,7 @@
 <script lang="ts">
-  import Setup from '../components/Setup.svelte';
+  import Begin from '../components/Begin.svelte';
+  import First from '../components/First.svelte';
+  import HealthLine from '../components/HealthLine.svelte';
   import { api } from '../lib/api';
   import { app, act, go, loadStatus, loadTitles, signOut } from '../lib/state.svelte';
   import { ago, bytes, day, duration, pct, qualityName } from '../lib/format';
@@ -17,6 +19,19 @@
   // Several machines may each be making one.
   const making = $derived<any[]>(compact.now ?? []);
   let loaded = $state(false);
+  // What Spool has yet to be given. While there is any, Home is where it is given.
+  let setup = $state<any>(null);
+  const loadSetup = () => api.get('/setup').then((s) => (setup = s)).catch(() => {});
+  const beginning = $derived(!!setup?.items.some((i: any) => !i.given));
+  // Then one title is chosen, and followed until it is in the library, and a day after.
+  const first = $derived(app.titles.length === 1 && Date.now() / 1000 - app.titles[0].added_at < 86400 ? app.titles[0] : undefined);
+  const choosing = $derived(!!setup && !beginning && app.titlesLoaded && (!app.titles.length || !!first));
+  // What does not work, with what puts it right. A notice about the same thing says it once.
+  let health = $state<any[]>([]);
+  const told = $derived(new Set(attention.map((a) => (a.item.kind === 'space' ? 'downloads' : a.item.kind))));
+  // Where downloads go is settled with the library: until then their folder is no matter.
+  const placed = $derived(!setup || setup.items.some((i: any) => i.id === 'library' && i.given));
+  const wrong = $derived(health.filter((c) => c.state === 'bad' && !told.has(c.id) && (placed || c.id !== 'downloads')));
   // What whoever is signed in was part-way through, and the next episode of what they watch.
   let watching = $state<any[]>([]);
   const apple = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
@@ -32,6 +47,8 @@
       loaded = true;
       return;
     }
+    loadSetup();
+    api.get<any>('/health').then((r) => (health = r.checks)).catch(() => {});
     const [a, h, c, act_] = await Promise.all([
       api.get('/attention').catch(() => []),
       api.get('/history?limit=300').catch(() => []),
@@ -108,15 +125,18 @@
 
 <header class="head">
   <h1>Home</h1>
-  {#if app.manages}
+  {#if app.manages && app.titles.length}
     <div class="stats">
       {#each stats as s}<div><b>{s.value}</b><span>{s.label}</span></div>{/each}
     </div>
   {/if}
-  {#if app.me && app.signInRequired}<div class="me faint small">{app.me.name} · <button class="link" onclick={signOut}>Sign out</button></div>{/if}
+  {#if app.manages || (app.me && app.signInRequired)}
+    <div class="me faint small">
+      {#if app.manages}<a href="#/health">Health{app.status?.problems ? `: ${app.status.problems} to put right` : ''}</a>{/if}
+      {#if app.me && app.signInRequired}{app.manages ? ' · ' : ''}{app.me.name} · <button class="link" onclick={signOut}>Sign out</button>{/if}
+    </div>
+  {/if}
 </header>
-
-{#if app.manages}<Setup />{/if}
 
 {#if app.manages && app.status?.paused}
   <div class="notice">
@@ -124,9 +144,11 @@
     <button class="link" onclick={() => resume()}>Set it going</button>
   </div>
 {/if}
-{#each app.manages ? (app.status?.warnings ?? []) : [] as w}
-  <div class="notice warn">{w}</div>
-{/each}
+{#if app.manages && beginning}<Begin items={setup.items} onchange={loadSetup} />{/if}
+{#if app.manages && wrong.length}
+  <div class="card wrong">{#each wrong as c (c.id)}<HealthLine {c} onrun={load} />{/each}</div>
+{/if}
+{#if app.manages && choosing}<First title={first} />{/if}
 
 {#if watching.length}
   <section>
@@ -168,9 +190,6 @@
     {/if}
   </section>
 {:else}
-
-
-
 
 {#if asks.length}
   <section>
@@ -270,6 +289,7 @@
   </section>
 {/if}
 
+{#if app.titles.length}
 <section>
   <div class="section-title">Arrived</div>
   {#if arrivals.length}
@@ -304,13 +324,6 @@
   {/if}
 </section>
 
-{#if loaded && !app.titles.length}
-  <section>
-    <div class="card empty">
-      <p>The library is empty.</p>
-      <p style="margin-top:10px"><button class="btn primary" onclick={() => go('discover')}>Add a movie or series</button></p>
-    </div>
-  </section>
 {/if}
 {/if}
 
@@ -345,8 +358,9 @@
     font-size: 14px;
     margin-bottom: 10px;
   }
-  .notice.warn {
-    background: color-mix(in srgb, var(--warn) 15%, transparent);
+  .wrong {
+    margin: 14px 0;
+    border-color: color-mix(in srgb, var(--bad) 45%, var(--line));
   }
   .notice .link {
     color: var(--accent);
@@ -452,7 +466,8 @@
     flex-basis: 100%;
     margin-top: -12px;
   }
-  .me .link {
+  .me .link,
+  .me a {
     color: inherit;
     text-decoration: underline;
   }

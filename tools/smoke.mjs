@@ -126,6 +126,7 @@ const moving = moves.now || moves.waiting?.length ? ['Moving to another location
 // Each page, what must be on it, and whether it may be pictured.
 const pages = [
   ['home', '#/home', ['Home', ...(moving.length ? ['In progress'] : [])], true],
+  ['health', '#/health', ['Health', 'Library and disks', 'This machine'], true],
   ['library', '#/library', ['Library', ...(titles.length ? [titles[0].title.slice(0, 12)] : [])], true],
   ['discover', '#/discover', ['Discover'], true],
   ['activity', '#/activity', ['Activity', ...moving], true],

@@ -177,6 +177,7 @@ pub(super) async fn patch_settings(State(app): State<App>, Json(mut change): Jso
     if g.links != old.links {
         app.sync_remotes();
     }
+    app.health_changed();
     app.modules.iter().filter(|m| told.iter().any(|t| t == m.id())).for_each(|m| m.sync(&app));
     Ok(Json(json!({"ok": true})).into_response())
 }
@@ -296,6 +297,7 @@ pub(super) async fn put_servers(State(app): State<App>, Json(b): Json<Value>) ->
         app.settings.set_speed_limit(l)?;
     }
     app.apply_engine_config();
+    app.health_changed();
     Ok(Json(json!({"ok": true})))
 }
 
@@ -362,41 +364,81 @@ pub(super) async fn save_indexer(State(app): State<App>, Json(mut i): Json<Index
         i.api_key = app.db.indexers()?.into_iter().find(|o| o.id == i.id).map(|o| o.api_key).unwrap_or_default();
     }
     app.db.save_indexer(&mut i)?;
+    app.health_changed();
     i.api_key = mask(&i.api_key);
     Ok(Json(i))
 }
 
 pub(super) async fn delete_indexer(State(app): State<App>, Path(id): Path<i64>) -> R<Value> {
     app.db.delete_indexer(id)?;
+    app.health_changed();
     Ok(Json(json!({"ok": true})))
+}
+
+fn said(r: Result<String, String>) -> Json<Value> {
+    Json(match r {
+        Ok(m) => json!({"ok": true, "message": m}),
+        Err(e) => json!({"ok": false, "message": e}),
+    })
 }
 
 pub(super) async fn test_indexer(State(app): State<App>, Path(id): Path<i64>) -> R<Value> {
     let ix = app.db.indexers()?.into_iter().find(|i| i.id == id).ok_or_else(|| not_found("indexer"))?;
-    let q = if ix.movies { crate::newznab::Query::RecentMovies } else { crate::newznab::Query::RecentTv };
-    Ok(Json(match crate::newznab::fetch(&app.http, &ix, &q).await {
-        Ok((r, limits)) => {
-            if let Some(l) = limits {
-                app.note_indexer_limits(ix.id, l);
-            }
-            let part = |used: Option<u32>, max: Option<u32>, what: &str| match (used, max) {
-                (Some(u), Some(m)) => format!("{u} of {m} {what}"),
-                (Some(u), None) => format!("{u} {what} with no limit"),
-                (None, Some(m)) => format!("a limit of {m} {what}"),
-                (None, None) => String::new(),
-            };
-            let allowance = match limits {
-                Some(l) => format!(". Today it reports {}", [part(l.api_current, l.api_max, "requests"), part(l.grab_current, l.grab_max, "downloads")].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" and ")),
-                None => ". It does not report a daily allowance".into(),
-            };
-            json!({"ok": true, "message": format!("{} recent releases returned{allowance}", r.len())})
-        }
-        Err(e) => json!({"ok": false, "message": e.to_string()}),
-    }))
+    Ok(said(app.try_indexer(&ix).await))
+}
+
+/// Try one that has not been saved yet.
+pub(super) async fn try_indexer(State(app): State<App>, Json(ix): Json<Indexer>) -> Json<Value> {
+    said(app.try_indexer(&Indexer { id: 0, ..ix }).await)
+}
+
+/// How everything Spool depends on stands, looked at now.
+pub(super) async fn health(State(app): State<App>) -> Json<crate::health::Report> {
+    Json(app.health_now().await)
+}
+
+/// The same, after trying what can only be known by trying: the providers, the indexers, TMDB.
+pub(super) async fn health_check(State(app): State<App>) -> Json<crate::health::Report> {
+    app.health_try(true).await;
+    Json(app.health_now().await)
+}
+
+/// What is in a folder on this machine, for choosing where the library is.
+pub(super) async fn folders(Query(q): Query<HashMap<String, String>>) -> R<Value> {
+    let at = q.get("at").cloned().unwrap_or_default();
+    let look = tokio::task::spawn_blocking(move || crate::begin::look_in(&at));
+    match tokio::time::timeout(std::time::Duration::from_secs(15), look).await {
+        Ok(v) => Ok(Json(v.map_err(anyhow::Error::from)?)),
+        Err(_) => Err(ApiError(StatusCode::GATEWAY_TIMEOUT, "that folder's disk did not answer".into())),
+    }
+}
+
+/// What would be brought over from Radarr and Sonarr, and where their folders are here.
+pub(super) async fn bring_plan(State(app): State<App>, Json(b): Json<crate::begin::Bring>) -> R<crate::begin::Plan> {
+    Ok(Json(app.bring_plan(&b).await.map_err(|e| ApiError(StatusCode::BAD_REQUEST, format!("{e:#}")))?))
+}
+
+/// Bring it over, in the background, as the task "import".
+pub(super) async fn bring(State(app): State<App>, Json(b): Json<crate::begin::Bring>) -> R<Value> {
+    let bad = |why: String| ApiError(StatusCode::BAD_REQUEST, why);
+    let plan = app.bring_plan(&b).await.map_err(|e| bad(format!("{e:#}")))?;
+    if let Some(s) = plan.shelves.iter().find(|s| s.here.is_none() && s.titles > 0) {
+        return Err(bad(format!("{} keeps titles in {}, which Spool could not find: say where that folder is", s.from, s.there)));
+    }
+    if !app.task_start("import", "Bringing the library over") {
+        return Err(ApiError(StatusCode::CONFLICT, "It is being brought over already".into()));
+    }
+    let a = app.clone();
+    tokio::spawn(async move {
+        let said = a.bring(&b, &plan).await.unwrap_or_else(|e| format!("Failed: {e:#}"));
+        a.task_end("import", &said);
+        a.emit(Event::Locations);
+    });
+    Ok(Json(json!({"started": true})))
 }
 
 pub(super) async fn run_task(State(app): State<App>, Path(name): Path<String>) -> R<Value> {
-    if !["rss", "backlog", "refresh", "scan", "housekeeping", "plex", "smaller", "subtitles", "anime", "books", "book_index", "music", "music_wants"].contains(&name.as_str()) {
+    if !crate::scheduler::TASKS.contains(&name.as_str()) && !app.modules.iter().any(|m| m.tasks().iter().any(|t| t.name == name)) {
         return Err(not_found("task"));
     }
     let app2 = app.clone();
@@ -406,8 +448,7 @@ pub(super) async fn run_task(State(app): State<App>, Path(name): Path<String>) -
     Ok(Json(json!({"started": true})))
 }
 
-/// What Spool still needs before it can do its work, each with where to give it. Optional
-/// ones are worth doing but stop nothing.
+/// What Spool still needs before it can do its work, each with where to give it.
 pub(super) async fn setup(State(app): State<App>) -> R<Value> {
     let g = app.settings.general();
     let places = app.placement().0;
@@ -418,13 +459,15 @@ pub(super) async fn setup(State(app): State<App>) -> R<Value> {
     let reachable = places.iter().any(|(l, on)| *on && with_folders(l) && there(l));
     let providers = app.settings.servers().iter().any(|s| s.enabled && !s.host.trim().is_empty());
     let indexers = app.db.indexers()?.iter().any(|i| !i.url.trim().is_empty() && (i.enable_rss || i.enable_search));
-    let item = |id: &str, label: &str, done: bool, detail: &str, href: &str, optional: bool| json!({"id": id, "label": label, "done": done, "detail": detail, "href": href, "optional": optional});
+    let item = |id: &str, label: &str, done: bool, given: bool, detail: &str, href: &str| json!({"id": id, "label": label, "done": done, "given": given, "detail": detail, "href": href});
+    // What was given and does not work is a fault, which health tells of; what was never given
+    // is what is left to do.
     let items = vec![
-        item("library", "Where the library is", has_folders && reachable, if !has_folders { "A folder for films and one for series, or one folder to hold both." } else if !reachable { "Its folders cannot be reached: is the disk there?" } else { "" }, "#/settings/storage", false),
-        item("usenet", "A Usenet provider", providers, "Its address and sign-in. Without one nothing can be downloaded.", "#/settings/connections?at=usenet", false),
-        item("indexer", "An indexer", indexers, "Its address and key. Without one no releases are found.", "#/settings/connections?at=indexers", false),
-        item("tmdb", "A TMDB key", !g.tmdb_api_key.is_empty(), "Free from themoviedb.org. Films are looked up with it; series need none.", "#/settings/connections?at=tmdb", false),
+        item("library", "Where the library is", has_folders && reachable, has_folders, if !has_folders { "A folder for films and one for series, or one folder to hold both." } else if !reachable { "Its folders cannot be reached: is the disk there?" } else { "" }, "#/settings/storage"),
+        item("usenet", "A Usenet provider", providers, providers, "Its address and sign-in. Without one nothing can be downloaded.", "#/settings/connections?at=usenet"),
+        item("indexer", "An indexer", indexers, indexers, "Its address and key. Without one no releases are found.", "#/settings/connections?at=indexers"),
+        item("tmdb", "A TMDB key", !g.tmdb_api_key.is_empty(), !g.tmdb_api_key.is_empty(), "Free from themoviedb.org. Films are looked up with it; series need none.", "#/settings/connections?at=tmdb"),
     ];
-    let ready = items.iter().all(|i| i["done"] == true || i["optional"] == true);
+    let ready = items.iter().all(|i| i["done"] == true);
     Ok(Json(json!({"ready": ready, "items": items})))
 }

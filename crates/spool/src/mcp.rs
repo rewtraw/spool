@@ -209,7 +209,7 @@ const TOOLS: &[Tool] = &[
         read: false,
         destructive: false,
         description: "Start a background task: rss (read indexer feeds), backlog (search a few missing titles), refresh (update details), scan (rescan library folders), housekeeping (backup and tidy), plex (read Plex), smaller (look for smaller copies of the few titles furthest over their size target; replaces files when they arrive), subtitles (find subtitles for a few files that lack them and check each is in time with the film).",
-        schema: || obj(json!({"name": {"type": "string", "enum": ["rss", "backlog", "refresh", "scan", "housekeeping", "plex", "smaller", "subtitles", "anime", "books", "music", "music_wants"]}}), &["name"]),
+        schema: || obj(json!({"name": {"type": "string", "enum": crate::scheduler::TASKS}}), &["name"]),
     },
     Tool { name: "books", read: true, destructive: false, description: "The books side: whether this Spool can get EPUBs (or audiobooks alone), how the sources of books stand, whether Florilegium is set up, and every book added with its state (wanted, choose, fetching, sending, have) and what it waits for.", schema: || obj(json!({}), &[]) },
     Tool {
@@ -308,6 +308,7 @@ const TOOLS: &[Tool] = &[
     },
     Tool { name: "set_file_quality", read: false, destructive: false, description: "Say what quality one media file (file_id from title_detail) really is, by a quality's name such as SDTV, DVD, WEBDL-480p, Bluray-480p, HDTV-720p or Bluray-1080p, when the one it was taken for is wrong. A file named as Spool names files is renamed to match, with its subtitles. Upgrades are judged by the new quality from then on.", schema: || obj(json!({"file_id": {"type": "integer"}, "quality": {"type": "string"}}), &["file_id", "quality"]) },
     Tool { name: "empty_recycle", read: false, destructive: true, description: "Permanently delete everything in the recycle folder to free disk space. Needs confirm=true.", schema: || obj(json!({"confirm": {"type": "boolean"}}), &[]) },
+    Tool { name: "health", read: true, destructive: false, description: "How everything Spool depends on stands: the library's disks, the downloads folder, linked machines, Usenet providers, indexers and their allowances, TMDB, the programs it calls, backups, players, modules and tasks that failed. Each is good, note (worth knowing), bad (does not work until put right), todo (not given yet) or off. Look here first when nothing downloads or something seems broken.", schema: || obj(json!({}), &[]) },
     Tool { name: "restart_check", read: true, destructive: false, description: "Whether Spool can be restarted or upgraded now without interrupting anything: a download being checked or unpacked, an import, a title being moved, a location being looked through, or someone playing. Downloads still coming down do not count; they resume. Ask this before restarting the service.", schema: || obj(json!({}), &[]) },
     Tool { name: "locations", read: true, destructive: false, description: "The places the library lives: the main one and any further disks or shares, each with whether it can be reached, whether Spool manages it or only reads it, how many titles are on it and how much room is free. Gives the location ids the other location tools take.", schema: || obj(json!({}), &[]) },
     Tool { name: "check_location", read: false, destructive: false, description: "Try a location out: whether each of its folders is there, can be listed, can be read and how fast, and, where Spool manages the location, can be written (a small test file is written and removed). Each failure comes with the likely cause. Use it when a location is new, offline, or behaving oddly.", schema: || obj(json!({"location_id": {"type": "integer"}}), &["location_id"]) },
@@ -1171,6 +1172,7 @@ impl Mcp {
                 let r = self.post("/api/recycle/empty", json!({})).await?;
                 Ok(json!({"freed_gb": gb(&r["freed"])}))
             }
+            "health" => self.get("/api/health").await,
             "restart_check" => self.get("/api/busy").await,
             "locations" => {
                 let r = self.get("/api/locations").await?;

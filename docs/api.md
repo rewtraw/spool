@@ -115,7 +115,11 @@ The routes the web app uses are open to other programs as well. A few that are u
 | --- | --- |
 | `POST /api/queue/pause`, `POST /api/queue/resume` | Pause Spool, or set it going: while paused it starts nothing by itself and downloads wait, until resumed, through restarts. |
 | `GET /api/settings`, `PATCH /api/settings` | The settings, and changing some: send only those to change. A secret comes back blank, with `secrets` saying whether each is set; sent blank it is kept, sent as `null` it is cleared. A setting that does not exist, a value of the wrong kind, or settings that do not fit together (two locations sharing a folder, a profile that is not one) get `400` and change nothing. `locations` is every location, the main one first. |
-| `GET /api/setup` | What Spool still needs before it can work, each with whether it is done and where it is given. |
+| `GET /api/setup` | What Spool still needs before it can work: each with whether it was `given`, whether it is `done` (given, and there), and where it is given. |
+| `GET /api/health` | Everything Spool depends on: `checks`, each with a `state` (`good`, `note` for worth knowing, `bad` for not working, `todo` for not given yet, `off` for not used), a `line` saying how it stands, and a `fix`, either `{"go": {"label", "href"}}` or `{"run": {"label", "task"}}`. `POST /api/health/check` first signs in to each provider, asks TMDB and asks each indexer for its newest releases. `problems` in `GET /api/status` counts the `bad` ones. |
+| `GET /api/folders?at=…` | The folders in one on the machine Spool runs on, the room there, why Spool could not use it if so, and where each part of a library would be in it. With no `at`, where disks usually are. |
+| `POST /api/indexers/test` | Try an indexer that has not been saved: `{"name", "url", "api_key"}`. |
+| `POST /api/bring/plan`, `POST /api/bring` | What would be brought over from `{"radarr": {"url", "key"}, "sonarr": {"url", "key"}, "folders": {"their path": "yours"}}`, and bringing it, as the task `import`. Spool is left paused. |
 | `POST /api/tasks/{name}` | Run a scheduled task now: `rss`, `backlog`, `refresh`, `scan`, `housekeeping`, `plex`, `anime`, `subtitles`, `music`, `music_wants`, `books`, `videos` or `lists`, or a module's. |
 | `POST /api/titles/{id}/search` | Search for a title now. |
 | `POST /api/titles/{id}/scan` | Rescan a title's folder. |

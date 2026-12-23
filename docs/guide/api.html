@@ -230,7 +230,23 @@
 </tr>
 <tr>
 <td><code>GET /api/setup</code></td>
-<td>What Spool still needs before it can work, each with whether it is done and where it is given.</td>
+<td>What Spool still needs before it can work: each with whether it was <code>given</code>, whether it is <code>done</code> (given, and there), and where it is given.</td>
+</tr>
+<tr>
+<td><code>GET /api/health</code></td>
+<td>Everything Spool depends on: <code>checks</code>, each with a <code>state</code> (<code>good</code>, <code>note</code> for worth knowing, <code>bad</code> for not working, <code>todo</code> for not given yet, <code>off</code> for not used), a <code>line</code> saying how it stands, and a <code>fix</code>, either <code>{&quot;go&quot;: {&quot;label&quot;, &quot;href&quot;}}</code> or <code>{&quot;run&quot;: {&quot;label&quot;, &quot;task&quot;}}</code>. <code>POST /api/health/check</code> first signs in to each provider, asks TMDB and asks each indexer for its newest releases. <code>problems</code> in <code>GET /api/status</code> counts the <code>bad</code> ones.</td>
+</tr>
+<tr>
+<td><code>GET /api/folders?at=…</code></td>
+<td>The folders in one on the machine Spool runs on, the room there, why Spool could not use it if so, and where each part of a library would be in it. With no <code>at</code>, where disks usually are.</td>
+</tr>
+<tr>
+<td><code>POST /api/indexers/test</code></td>
+<td>Try an indexer that has not been saved: <code>{&quot;name&quot;, &quot;url&quot;, &quot;api_key&quot;}</code>.</td>
+</tr>
+<tr>
+<td><code>POST /api/bring/plan</code>, <code>POST /api/bring</code></td>
+<td>What would be brought over from <code>{&quot;radarr&quot;: {&quot;url&quot;, &quot;key&quot;}, &quot;sonarr&quot;: {&quot;url&quot;, &quot;key&quot;}, &quot;folders&quot;: {&quot;their path&quot;: &quot;yours&quot;}}</code>, and bringing it, as the task <code>import</code>. Spool is left paused.</td>
 </tr>
 <tr>
 <td><code>POST /api/tasks/{name}</code></td>

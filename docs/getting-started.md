@@ -41,12 +41,16 @@ Debian's and Ubuntu's `7zip` cannot open RAR archives. Spool unpacks the common 
 
 ## The first settings
 
-Open the web app. A new Spool first asks who runs it: a name, and a password of eight letters or more. Nothing else answers until that is done, so do it before anyone else can reach the address. Then, until Spool has what it needs, Home and Settings show **Getting Spool ready**, a short list in which each item links to where it is given:
+Open the web app. A new Spool first asks who runs it: a name, and a password of eight letters or more. Nothing else answers until that is done, so do it before anyone else can reach the address. Then Home shows what Spool needs, each a card that is done where it stands. Take them in any order, now or later; each is tried before it is kept, and folds away once it works:
 
-1. **Where the library is**, under Settings, Storage. For a new library, give one folder and Spool makes Movies, TV Shows, Music, Audiobooks, Videos and Downloads inside it. For a library you already have, give its folders instead. If it is on a disk that can be unplugged, Spool works that out, and pauses while the disk is not there instead of writing somewhere else.
-2. **A Usenet provider**, under Settings, Connections: its address and sign-in. Test signs in and says what it found.
-3. **An indexer**, in the same place: a Newznab indexer's address and API key.
-4. **A TMDB key**, in the same place, free from [themoviedb.org](https://www.themoviedb.org/settings/api). Films are looked up with it; series come from TVmaze, which needs none.
+1. **Your library.** Look through the disks and choose a folder. Spool shows how much room it has and what it would use inside it: folders for films, series, music, audiobooks, videos and downloads that are there already are used as they are, and the others are made. Folders laid out some other way are given one by one under Settings, Storage. If the library is on a disk that can be unplugged, Spool works that out, and pauses while the disk is not there instead of writing somewhere else.
+2. **A Usenet provider.** Choose it from the list or type its address, and give the username and password you have there. Spool signs in before saving them.
+3. **An indexer.** Its address and your API key, which is on your account page there.
+4. **Film details.** A free key from [themoviedb.org](https://www.themoviedb.org/settings/api). Films are looked up with it; series come from TVmaze, which needs none.
+
+**Picture** chooses how good new titles should be, and how big. **Coming from Radarr or Sonarr?** brings a library over; see [below](#coming-from-radarr-sonarr-and-sabnzbd).
+
+When all four are given, Home asks for a first film or series and follows it: what was found, which release was chosen and why, the download, and its place in the library. After that Home is the household's own page.
 
 A folder that is not there, or that Spool may not write in, is refused with the reason. In a container, so is one that was never shared with it, since what was filed there would be lost with the container.
 
@@ -62,6 +66,12 @@ Settings has four tabs:
 | People | Who signs in, the players each uses, what they have watched and asked for, and serving the library to players. |
 
 What Spool does by itself, with a button to do each now, is under Activity, Upkeep, beside how the library stands with Plex, the music folders. What is using the disks, and compact versions to make, are under Activity, Space.
+
+## When something does not work
+
+**Health** lists everything Spool depends on and whether it works: the library's disks and folders, room for downloads, linked machines, each Usenet provider and indexer, TMDB, the programs Spool calls, backups, players, and tasks that failed. What needs putting right comes first, with a button that goes to where it is done. Open it from the light at the foot of the menu, or on a phone from the top of Home; the light turns red when something does not work, and Home says what.
+
+Spool looks each minute, and signs in to the providers every few hours. **Try everything now** does it all at once. It asks each indexer for its newest releases too, which counts as one of the day's requests there.
 
 ## Reaching it by a name of its own
 
@@ -84,7 +94,9 @@ If you already have a library, read [Your library and what Spool does to it](you
 
 ## Coming from Radarr, Sonarr and SABnzbd
 
-`spool migrate` reads their settings and brings over the catalog, profiles, indexers and Usenet servers. It can be run again safely.
+The easiest way is the card on a new Spool's Home. Give the address and API key of Radarr, Sonarr or both, and Spool says how many titles they have and where their folders are on this machine, which is often another path when they run in containers. A folder it cannot find it asks for. It then brings over the titles, which are wanted, the quality profiles, the naming and the indexers. Nothing there or on the disk is changed. Radarr and Sonarr do not give out their indexers' keys, so each indexer needs its key given again under Settings, Connections; Health lists those that do. Usenet servers are not brought this way.
+
+`spool migrate`, on the command line, can bring the keys and the Usenet servers too, from the programs' own files. It can be run again safely.
 
 ```sh
 spool migrate \

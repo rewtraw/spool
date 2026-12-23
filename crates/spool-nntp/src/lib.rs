@@ -13,3 +13,4 @@ pub mod yenc;
 
 pub use engine::{Engine, EngineConfig, EngineError, JobState, JobStatus};
 pub use nntp::ServerConfig;
+pub use post::find_tool;

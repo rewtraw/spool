@@ -19,6 +19,8 @@ Inside the server crate, the parts that are easiest to lose track of:
 | `acquire.rs` | Judging releases, searching and grabbing. |
 | `import.rs`, `shape.rs` | Filing a finished download, and the checks that its videos run as long as their names say. |
 | `names.rs` | Comparing names, and a memory of what each release name said, since reading one is slow. |
+| `health.rs` | How everything Spool depends on stands, with what puts each right. Looked at each minute. |
+| `begin.rs` | A new Spool's first steps: looking through folders, and planning what to bring from Radarr and Sonarr. |
 | `modules.rs` | What a module built outside Spool can add: somewhere else to look for albums, somewhere books come from, with its settings and tasks. A binary with modules calls `spool::cli::run` with them; the one published has none. |
 | `anime.rs` | AniList, the id list, and collections. |
 | `local.rs`, `locations.rs`, `adopt.rs` | What else is in a folder, where the library lives, and bringing in what is already there. |
