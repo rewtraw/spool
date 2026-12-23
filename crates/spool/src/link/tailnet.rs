@@ -82,24 +82,24 @@ mod tests {
     #[test]
     fn a_player_on_tailscale_is_placed_by_the_address_it_is_reached_at() {
         let ip = |s: &str| s.parse::<IpAddr>().unwrap();
-        assert!(ours(ip("100.105.199.49")) && ours(ip("fd7a:115c:a1e0::f401:c731")));
-        assert!(!ours(ip("192.168.69.53")) && !ours(ip("100.128.0.1")));
+        assert!(ours(ip("100.65.199.49")) && ours(ip("fd7a:115c:a1e0::1234:5678")));
+        assert!(!ours(ip("192.168.50.53")) && !ours(ip("100.128.0.1")));
         let status = serde_json::json!({"Peer": {
-            "a": {"TailscaleIPs": ["100.105.199.49", "fd7a:115c:a1e0::f401:c731"], "CurAddr": "192.168.69.53:41641"},
+            "a": {"TailscaleIPs": ["100.65.199.49", "fd7a:115c:a1e0::1234:5678"], "CurAddr": "192.168.50.53:41641"},
             "b": {"TailscaleIPs": ["100.88.175.107"], "CurAddr": "", "Relay": "iad"},
             "c": {"TailscaleIPs": ["100.89.63.59"], "CurAddr": "[2001:db8::7]:41641"},
         }});
-        assert_eq!(direct(&status, ip("100.105.199.49")), Some(ip("192.168.69.53")));
-        assert_eq!(direct(&status, ip("fd7a:115c:a1e0::f401:c731")), Some(ip("192.168.69.53")));
+        assert_eq!(direct(&status, ip("100.65.199.49")), Some(ip("192.168.50.53")));
+        assert_eq!(direct(&status, ip("fd7a:115c:a1e0::1234:5678")), Some(ip("192.168.50.53")));
         assert_eq!(direct(&status, ip("100.88.175.107")), None, "reached through a relay, so it may be anywhere");
         assert_eq!(direct(&status, ip("100.89.63.59")), Some(ip("2001:db8::7")));
         assert_eq!(direct(&status, ip("100.1.2.3")), None);
-        assert_eq!(direct(&serde_json::json!({}), ip("100.105.199.49")), None);
+        assert_eq!(direct(&serde_json::json!({}), ip("100.65.199.49")), None);
         let status = serde_json::json!({"Peer": {
-            "a": {"HostName": "Turk", "TailscaleIPs": ["fd7a:115c:a1e0::1", "100.97.136.99"]},
-            "b": {"HostName": "turkey", "TailscaleIPs": ["100.1.1.1"]},
+            "a": {"HostName": "Shed", "TailscaleIPs": ["fd7a:115c:a1e0::1", "100.64.136.99"]},
+            "b": {"HostName": "shedey", "TailscaleIPs": ["100.1.1.1"]},
         }});
-        assert_eq!(named(&status, " turk "), [ip("100.97.136.99"), ip("fd7a:115c:a1e0::1")]);
-        assert!(named(&status, "nas").is_empty() && named(&serde_json::Value::Null, "turk").is_empty());
+        assert_eq!(named(&status, " shed "), [ip("100.64.136.99"), ip("fd7a:115c:a1e0::1")]);
+        assert!(named(&status, "nas").is_empty() && named(&serde_json::Value::Null, "shed").is_empty());
     }
 }

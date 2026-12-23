@@ -972,7 +972,7 @@ mod tests {
     #[test]
     fn wrong_guesses_shut_the_door_on_whoever_made_them_alone() {
         let tries = Tries::default();
-        let (guesser, household) = (Some("192.168.69.50".parse().unwrap()), Some("192.168.69.20".parse().unwrap()));
+        let (guesser, household) = (Some("192.168.50.50".parse().unwrap()), Some("192.168.50.20".parse().unwrap()));
         for _ in 0..Tries::TRIES - 1 {
             assert!(tries.take(guesser));
         }
@@ -991,7 +991,7 @@ mod tests {
         for ip in ["8.8.8.8", "104.16.1.1", "2606:4700::1111"] {
             assert!(public(ip.parse().unwrap()), "{ip}");
         }
-        for ip in ["127.0.0.1", "10.0.0.1", "192.168.69.96", "172.16.5.4", "169.254.1.1", "100.97.6.66", "0.0.0.0", "::1", "fd7a:115c:a1e0::1", "fe80::1", "::ffff:192.168.1.1", "255.255.255.255"] {
+        for ip in ["127.0.0.1", "10.0.0.1", "192.168.50.96", "172.16.5.4", "169.254.1.1", "100.64.6.66", "0.0.0.0", "::1", "fd7a:115c:a1e0::1", "fe80::1", "::ffff:192.168.1.1", "255.255.255.255"] {
             assert!(!public(ip.parse().unwrap()), "{ip}");
         }
         let link = |s: &str| public_link(&reqwest::Url::parse(s).unwrap());

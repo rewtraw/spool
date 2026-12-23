@@ -1313,8 +1313,8 @@ mod tests {
 
     #[test]
     fn mount_points_are_read_from_the_list_linux_keeps() {
-        let list = "36 35 0:31 / /turk/movies rw,noatime shared:1 - zfs Goliath/media/movies rw\n37 35 0:32 / /turk/tv\\040shows/a\\134b rw - zfs Goliath/tv rw\nshort line\n";
-        assert_eq!(mount_points(list), [PathBuf::from("/turk/movies"), PathBuf::from("/turk/tv shows/a\\b")]);
+        let list = "36 35 0:31 / /shed/movies rw,noatime shared:1 - zfs Goliath/media/movies rw\n37 35 0:32 / /shed/tv\\040shows/a\\134b rw - zfs Goliath/tv rw\nshort line\n";
+        assert_eq!(mount_points(list), [PathBuf::from("/shed/movies"), PathBuf::from("/shed/tv shows/a\\b")]);
         assert!(mount_points("").is_empty());
     }
 

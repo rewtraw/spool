@@ -26,7 +26,7 @@ Five wrong passwords in a row from one address shut sign-in to that address for 
 
 Two rules keep a web page you happen to open from using Spool through your browser:
 
-- **Spool answers only to names your network gives it:** an IP address, a name without a dot such as `casper`, or a name ending in `.local`, `.ts.net`, `.lan`, `.home.arpa`, `.internal` or `.localhost`. Any other name gets `421`, even for a read. To put Spool behind a domain of your own, have the proxy pass on one of those names as the `Host`.
+- **Spool answers only to names your network gives it:** an IP address, a name without a dot such as `cinema`, or a name ending in `.local`, `.ts.net`, `.lan`, `.home.arpa`, `.internal` or `.localhost`. Any other name gets `421`, even for a read. To put Spool behind a domain of your own, have the proxy pass on one of those names as the `Host`.
 - **A change sent from a browser must come from Spool's own pages.** A browser marks every request with the page it came from (`Origin`). A change from another page gets `403`, even another port on the same machine. Programs such as `curl` send no `Origin` and aren't affected.
 
 ## Status

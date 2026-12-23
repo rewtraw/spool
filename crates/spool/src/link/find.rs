@@ -158,16 +158,16 @@ mod tests {
 
     #[test]
     fn what_is_said_is_plain_and_what_is_heard_is_checked() {
-        assert_eq!(label("  turk  "), "turk");
+        assert_eq!(label("  shed  "), "shed");
         assert_eq!(label("Trey's NAS (main).local"), "Treys NAS mainlocal");
         assert_eq!(label("../../<script>"), "script");
         assert_eq!(label("!!!"), "spool");
         assert_eq!(label(&"a".repeat(200)).len(), 40);
         assert!(!host_name().is_empty() && !host_name().contains('.'));
 
-        let from = "192.168.69.97".parse::<IpAddr>().unwrap();
-        let said = serde_json::to_vec(&Said { spool: 1, name: "<b>turk</b>".into(), port: 7978, open: true }).unwrap();
-        assert_eq!(read(&said, from), Some(Found { name: "bturkb".into(), url: "http://192.168.69.97:7978".into(), open: true }), "the address is the one it was heard from");
+        let from = "192.168.50.97".parse::<IpAddr>().unwrap();
+        let said = serde_json::to_vec(&Said { spool: 1, name: "<b>shed</b>".into(), port: 7978, open: true }).unwrap();
+        assert_eq!(read(&said, from), Some(Found { name: "bshedb".into(), url: "http://192.168.50.97:7978".into(), open: true }), "the address is the one it was heard from");
         assert_eq!(read(&said, "127.0.0.1".parse().unwrap()), None);
         for not_one in [&b"hello"[..], br#"{"spool":2,"name":"x","port":1,"open":false}"#, br#"{"spool":1,"name":"x","port":0,"open":false}"#, br#"{"spool":1,"name":"x","port":1,"open":false,"url":"http://elsewhere"}"#, b""] {
             assert_eq!(read(not_one, from), None, "{}", String::from_utf8_lossy(not_one));
@@ -177,11 +177,11 @@ mod tests {
     #[test]
     fn what_is_heard_is_kept_a_while_and_one_linked_already_is_not_offered() {
         let heard = Heard::default();
-        let turk = Found { name: "turk".into(), url: "http://192.168.69.97:7978".into(), open: false };
-        heard.note(turk.clone());
-        heard.note(Found { open: true, ..turk.clone() });
-        assert_eq!(heard.found(&[]), [Found { open: true, ..turk.clone() }], "said again, it is the same one as it now is");
-        assert!(heard.found(&["http://192.168.69.97:7978/".into()]).is_empty());
+        let shed = Found { name: "shed".into(), url: "http://192.168.50.97:7978".into(), open: false };
+        heard.note(shed.clone());
+        heard.note(Found { open: true, ..shed.clone() });
+        assert_eq!(heard.found(&[]), [Found { open: true, ..shed.clone() }], "said again, it is the same one as it now is");
+        assert!(heard.found(&["http://192.168.50.97:7978/".into()]).is_empty());
         heard.0.lock().values_mut().for_each(|(when, _)| *when = Instant::now() - KEPT);
         assert!(heard.found(&[]).is_empty(), "one that has stopped saying so is no longer listed");
         for n in 0..(MOST + 10) {

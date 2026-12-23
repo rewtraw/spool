@@ -187,7 +187,7 @@ fn seconds(t: &str) -> f64 {
 
 /// The routes a device fetches music and pictures by. They are served on the players' door
 /// as well as the app's own port: a machine may let the home network reach only the former
-/// (casper's firewall does), and a device in the house has no other way in.
+/// (some firewalls do), and a device in the house has no other way in.
 pub fn routes(app: App) -> axum::Router {
     use axum::extract::{Path, Request, State};
     use axum::routing::get;
@@ -627,7 +627,7 @@ mod tests {
 
     #[test]
     fn a_device_description_is_read() {
-        let xml = r#"<root><URLBase>http://192.168.69.50:49152/</URLBase><device><friendlyName>Living Room &amp; Den</friendlyName><modelName>WiiM Amp</modelName><UDN>uuid:abc</UDN><serviceList><service><serviceType>urn:schemas-upnp-org:service:RenderingControl:1</serviceType><controlURL>/upnp/control/rendercontrol1</controlURL></service><service><serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType><controlURL>/upnp/control/rendertransport1</controlURL></service></serviceList></device></root>"#;
+        let xml = r#"<root><URLBase>http://192.168.50.50:49152/</URLBase><device><friendlyName>Living Room &amp; Den</friendlyName><modelName>WiiM Amp</modelName><UDN>uuid:abc</UDN><serviceList><service><serviceType>urn:schemas-upnp-org:service:RenderingControl:1</serviceType><controlURL>/upnp/control/rendercontrol1</controlURL></service><service><serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType><controlURL>/upnp/control/rendertransport1</controlURL></service></serviceList></device></root>"#;
         assert_eq!(tag(xml, "friendlyName").as_deref(), Some("Living Room & Den"));
         let s = services(xml);
         assert_eq!(s.len(), 2);
@@ -637,11 +637,11 @@ mod tests {
 
     #[test]
     fn a_device_is_asked_at_its_own_address_alone() {
-        let ip: IpAddr = "192.168.69.64".parse().unwrap();
+        let ip: IpAddr = "192.168.50.64".parse().unwrap();
         let u = |s: &str| reqwest::Url::parse(s).unwrap();
-        assert!(on_device(&u("http://192.168.69.64:49152/upnp/control/rendertransport1"), ip));
+        assert!(on_device(&u("http://192.168.50.64:49152/upnp/control/rendertransport1"), ip));
         assert!(!on_device(&u("http://127.0.0.1:7979/api/settings"), ip), "this machine");
-        assert!(!on_device(&u("http://192.168.69.97/"), ip), "another machine");
+        assert!(!on_device(&u("http://192.168.50.97/"), ip), "another machine");
         assert!(!on_device(&u("http://localhost:49152/"), ip), "a name");
         assert!(!on_device(&u("file:///etc/passwd"), ip));
         let c = Cast::default();

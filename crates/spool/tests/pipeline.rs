@@ -2293,10 +2293,10 @@ async fn the_app_answers_only_its_own_pages_and_reads_only_its_own_subtitles() {
     // A name a web page has pointed at this machine is not answered, even to read.
     assert_eq!(send("GET", "evil.example.com:7979", None).await, 421);
     // A change from another page, even on the same machine, is refused; from Spool's own, made.
-    assert_eq!(send("POST", "casper:7979", Some("https://evil.example.com")).await, 403);
-    assert_eq!(send("POST", "casper:7979", Some("http://casper:8088")).await, 403);
+    assert_eq!(send("POST", "cinema:7979", Some("https://evil.example.com")).await, 403);
+    assert_eq!(send("POST", "cinema:7979", Some("http://cinema:8088")).await, 403);
     assert!(!w.app.engine.is_paused(), "and neither paused anything");
-    assert_eq!(send("POST", "casper:7979", Some("http://casper:7979")).await, 200);
+    assert_eq!(send("POST", "cinema:7979", Some("http://cinema:7979")).await, 200);
     assert!(w.app.engine.is_paused());
 }
 

@@ -125,7 +125,7 @@
 <p>Five wrong passwords in a row from one address shut sign-in to that address for a minute. Other addresses can still sign in, and a right password doesn&#39;t make up for the wrong guesses before it.</p>
 <p>Two rules keep a web page you happen to open from using Spool through your browser:</p>
 <ul>
-<li><strong>Spool answers only to names your network gives it:</strong> an IP address, a name without a dot such as <code>casper</code>, or a name ending in <code>.local</code>, <code>.ts.net</code>, <code>.lan</code>, <code>.home.arpa</code>, <code>.internal</code> or <code>.localhost</code>. Any other name gets <code>421</code>, even for a read. To put Spool behind a domain of your own, have the proxy pass on one of those names as the <code>Host</code>.</li>
+<li><strong>Spool answers only to names your network gives it:</strong> an IP address, a name without a dot such as <code>cinema</code>, or a name ending in <code>.local</code>, <code>.ts.net</code>, <code>.lan</code>, <code>.home.arpa</code>, <code>.internal</code> or <code>.localhost</code>. Any other name gets <code>421</code>, even for a read. To put Spool behind a domain of your own, have the proxy pass on one of those names as the <code>Host</code>.</li>
 <li><strong>A change sent from a browser must come from Spool&#39;s own pages.</strong> A browser marks every request with the page it came from (<code>Origin</code>). A change from another page gets <code>403</code>, even another port on the same machine. Programs such as <code>curl</code> send no <code>Origin</code> and aren&#39;t affected.</li>
 </ul>
 <h2 id="status"><a href="#status">Status</a></h2>

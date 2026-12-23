@@ -116,7 +116,7 @@ ssh "$HOST" LABEL="$LABEL" sh <<'REMOTE'
     [ "$i" = 10 ] && launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/"$LABEL".plist
     sleep 1
   done
-  # Loading it does not always start it (seen after casper restarted), so it is started too.
+  # Loading it does not always start it (seen after a Mac restarted), so it is started too.
   launchctl kickstart "gui/$(id -u)/$LABEL" 2>/dev/null || true
   sleep 3
   ~/spool/bin/spool --version

@@ -197,18 +197,18 @@ mod tests {
     #[test]
     fn a_range_holds_the_addresses_in_it_and_no_others() {
         let ip = |s: &str| s.parse::<IpAddr>().unwrap();
-        let home = Net::parse(" 192.168.69.0/24 ").unwrap();
-        assert!(home.holds(ip("192.168.69.76")) && home.holds(ip("192.168.69.255")));
+        let home = Net::parse(" 192.168.50.0/24 ").unwrap();
+        assert!(home.holds(ip("192.168.50.76")) && home.holds(ip("192.168.50.255")));
         assert!(!home.holds(ip("192.168.70.1")) && !home.holds(ip("100.88.175.107")) && !home.holds(ip("fd00::1")));
-        assert!(home.holds(ip("::ffff:192.168.69.76")), "an old address dressed as a new one is the same address");
-        let one = Net::parse("192.168.69.76").unwrap();
-        assert!(one.holds(ip("192.168.69.76")) && !one.holds(ip("192.168.69.77")));
+        assert!(home.holds(ip("::ffff:192.168.50.76")), "an old address dressed as a new one is the same address");
+        let one = Net::parse("192.168.50.76").unwrap();
+        assert!(one.holds(ip("192.168.50.76")) && !one.holds(ip("192.168.50.77")));
         let v6 = Net::parse("fd7a:115c:a1e0::/48").unwrap();
         assert!(v6.holds(ip("fd7a:115c:a1e0::1")) && !v6.holds(ip("fd7a:115c:a1e1::1")) && !v6.holds(ip("10.0.0.1")));
         assert!(Net::parse("0.0.0.0/0").unwrap().holds(ip("8.8.8.8")));
         assert!(Net::parse("10.0.0.0/8").unwrap().holds(ip("10.255.0.1")));
-        let near = Net::around(ip("192.168.69.97"));
-        assert!(near.holds(ip("192.168.69.53")) && !near.holds(ip("192.168.70.53")) && !near.holds(ip("100.105.199.49")));
+        let near = Net::around(ip("192.168.50.97"));
+        assert!(near.holds(ip("192.168.50.53")) && !near.holds(ip("192.168.70.53")) && !near.holds(ip("100.65.199.49")));
         assert!(Net::around(ip("fd00:1:2:3::9")).holds(ip("fd00:1:2:3:ffff::1")) && !Net::around(ip("fd00:1:2:3::9")).holds(ip("fd00:1:2:4::1")));
         for bad in ["", "home", "192.168.1.0/33", "192.168.1/24", "fd00::/129", "192.168.1.0/x"] {
             assert!(Net::parse(bad).is_err(), "{bad:?}");

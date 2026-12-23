@@ -618,10 +618,10 @@ mod tests {
 
     #[test]
     fn only_names_this_network_gives_reach_the_app() {
-        for host in ["casper", "casper:7979", "CASPER.local:7979", "casper.tail1234.ts.net", "192.168.69.96:7979", "100.97.6.66", "[::1]:7979", "localhost:5173", "nas.home.arpa", "casper."] {
+        for host in ["cinema", "cinema:7979", "CINEMA.local:7979", "cinema.tail1234.ts.net", "192.168.50.96:7979", "100.64.6.66", "[::1]:7979", "localhost:5173", "nas.home.arpa", "cinema."] {
             assert!(local_name(host), "{host}");
         }
-        for host in ["evil.example.com", "evil.example.com:7979", "casper.evil.com", "local.evil.com", "[nonsense]", ""] {
+        for host in ["evil.example.com", "evil.example.com:7979", "cinema.evil.com", "local.evil.com", "[nonsense]", ""] {
             assert!(!local_name(host), "{host}");
         }
     }
@@ -630,17 +630,17 @@ mod tests {
     fn a_change_sent_from_another_page_is_told_apart() {
         let h = |origin: Option<&str>| {
             let mut h = HeaderMap::new();
-            h.insert(header::HOST, "casper:7979".parse().unwrap());
+            h.insert(header::HOST, "cinema:7979".parse().unwrap());
             if let Some(o) = origin {
                 h.insert(header::ORIGIN, o.parse().unwrap());
             }
             h
         };
         assert!(!from_elsewhere(&h(None)), "programs send no origin");
-        assert!(!from_elsewhere(&h(Some("http://casper:7979"))));
-        assert!(!from_elsewhere(&h(Some("http://CASPER:7979"))));
+        assert!(!from_elsewhere(&h(Some("http://cinema:7979"))));
+        assert!(!from_elsewhere(&h(Some("http://CINEMA:7979"))));
         assert!(from_elsewhere(&h(Some("https://evil.example.com"))));
-        assert!(from_elsewhere(&h(Some("http://casper:8088"))), "another port on the same machine is another page");
+        assert!(from_elsewhere(&h(Some("http://cinema:8088"))), "another port on the same machine is another page");
         assert!(from_elsewhere(&h(Some("null"))));
         // What the web app's dev server passes on: the page's own name, as it was asked by.
         let mut dev = HeaderMap::new();
