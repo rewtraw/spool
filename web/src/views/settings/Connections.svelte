@@ -87,9 +87,10 @@
   {#if conf.g}
     {@const g = conf.g}
     <form onsubmit={(e) => { e.preventDefault(); saveMeta(); }}>
-      <fieldset class="card">
+      <fieldset class="card" id="tmdb">
         <legend>Film details</legend>
-        <Secret label="TMDB API key" set={set('tmdb_api_key')} bind:value={typed.tmdb_api_key} bind:cleared={cleared.tmdb_api_key} hint="Needed to look up and add films. Free from themoviedb.org. Series come from TVmaze, which needs none." />
+        <p class="muted">Posters, details and search for films come from TMDB, which gives each person a key of their own, free: <a class="link" href="https://www.themoviedb.org/signup" target="_blank" rel="noreferrer">make an account</a>, then <a class="link" href="https://www.themoviedb.org/settings/api" target="_blank" rel="noreferrer">ask for a key</a> for personal use and paste the one called API Key here.</p>
+        <Secret label="TMDB API key" set={set('tmdb_api_key')} bind:value={typed.tmdb_api_key} bind:cleared={cleared.tmdb_api_key} hint="Series come from TVmaze, which needs none." />
         <div><button class="btn primary">Save</button></div>
       </fieldset>
     </form>
@@ -134,7 +135,7 @@
         </div>
         <label class="field narrow">Languages<input class="input" bind:value={g.books.languages} placeholder="en" autocomplete="off" /><span class="hint">Language codes: <code>en</code>, or <code>en, el, grc, la</code> (three letters where a language has no two-letter code, as Ancient Greek, <code>grc</code>, has not). The book index keeps books in these alone, from its next build.</span></label>
         <div class="cols">
-          <label class="field">Florilegium<input class="input mono" bind:value={g.books.florilegium_url} placeholder="http://melchior:8790" autocomplete="off" /><span class="hint">Books go onto its shelf and into its library. Without it they are kept in Spool.</span></label>
+          <label class="field">Florilegium<input class="input mono" bind:value={g.books.florilegium_url} placeholder="http://florilegium:8790" autocomplete="off" /><span class="hint">Books go onto its shelf and into its library. Without it they are kept in Spool.</span></label>
           <Secret label="Its token" set={set('books.florilegium_token')} bind:value={typed['books.florilegium_token']} bind:cleared={cleared['books.florilegium_token']} />
         </div>
         <div><button class="btn primary">Save</button></div>

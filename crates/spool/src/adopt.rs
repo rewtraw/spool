@@ -335,7 +335,7 @@ impl App {
             tokio::time::sleep(std::time::Duration::from_millis(40)).await;
         }
         let count = |state: &str| self.adoption.lock().as_ref().map(|a| a.found.iter().filter(|f| f.state == state).count()).unwrap_or(0);
-        let message = format!("{} to add, {} already in the library, {} unclear, {} not recognised", count("new"), count("have"), count("unclear"), count("unknown"));
+        let message = if self.adoption.lock().as_ref().is_some_and(|a| a.found.is_empty()) { "No films or shows were found there".to_string() } else { format!("{} to add, {} already in the library, {} unclear, {} not recognised", count("new"), count("have"), count("unclear"), count("unknown")) };
         self.adoption_set(|a| {
             a.running = false;
             a.step = "done".into();

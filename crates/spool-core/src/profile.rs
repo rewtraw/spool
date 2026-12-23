@@ -72,7 +72,42 @@ impl QualityProfile {
         self.items.iter().filter(|i| i.allowed).flat_map(|i| i.qualities.iter().map(move |q| q.name(flavor))).collect()
     }
 
-    /// A reasonable starting profile when nothing has been migrated.
+    /// The profiles a new Spool starts with, the usual one first. Each takes a title in
+    /// whatever it can be had in, so an old series out only on DVD is not turned down, and
+    /// goes on upgrading as far as its name says. Sizes are for a film, or for one episode.
+    pub fn starters(kind: &str) -> Vec<QualityProfile> {
+        use Quality::*;
+        let tv = kind == "tv";
+        let make = |name: &str, cutoff: Quality, film: (f64, f64), episode: (f64, f64), direct: bool| {
+            let rungs: [(Option<&str>, &[Quality]); 15] = [
+                (None, &[Sdtv]),
+                (Some("WEB 480p"), &[Webdl480p, Webrip480p]),
+                (None, &[Dvd]),
+                (None, &[Bluray480p]),
+                (None, &[Bluray576p]),
+                (None, &[Hdtv720p]),
+                (Some("WEB 720p"), &[Webdl720p, Webrip720p]),
+                (None, &[Bluray720p]),
+                (None, &[Hdtv1080p]),
+                (Some("WEB 1080p"), &[Webdl1080p, Webrip1080p]),
+                (None, &[Bluray1080p]),
+                (None, &[Remux1080p]),
+                (None, &[Hdtv2160p]),
+                (Some("WEB 2160p"), &[Webdl2160p, Webrip2160p]),
+                (None, &[Bluray2160p]),
+            ];
+            let last = rungs.iter().position(|(_, q)| q.contains(&cutoff)).expect("a quality listed");
+            let items = rungs.iter().enumerate().map(|(i, (n, q))| ProfileItem { name: n.map(String::from), qualities: q.to_vec(), allowed: i <= last && !q.contains(&Remux1080p) }).collect();
+            QualityProfile { id: 0, name: name.into(), kind: kind.into(), upgrade_allowed: true, cutoff, items, target_size_gb: Some(if tv { episode } else { film }), prefer_efficient_codec: !direct, prefer_direct_play: direct }
+        };
+        vec![
+            make("Balanced", Bluray1080p, (4.0, 12.0), (1.0, 3.0), false),
+            make("Save space", Webdl1080p, (1.0, 5.0), (0.3, 1.2), false),
+            make("Best picture", Bluray2160p, (12.0, 35.0), (3.0, 10.0), true),
+        ]
+    }
+
+    /// A plain 1080p profile, with no size to aim for.
     pub fn default_hd(kind: &str) -> QualityProfile {
         let single = |q: Quality, allowed: bool| ProfileItem { name: None, qualities: vec![q], allowed };
         let group = |n: &str, qs: &[Quality], allowed: bool| ProfileItem { name: Some(n.into()), qualities: qs.to_vec(), allowed };
@@ -96,6 +131,25 @@ impl QualityProfile {
             target_size_gb: None,
             prefer_efficient_codec: false,
             prefer_direct_play: false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_spool_has_profiles_that_take_anything_up_to_what_they_are_named_for() {
+        for kind in ["movie", "tv"] {
+            let all = QualityProfile::starters(kind);
+            assert_eq!(all.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Balanced", "Save space", "Best picture"]);
+            for p in &all {
+                assert_eq!(p.kind, kind);
+                assert!(p.allows(p.cutoff) && p.allows(Quality::Dvd) && p.allows(Quality::Webrip1080p), "{}", p.name);
+                assert!(!p.allows(Quality::Cam) && !p.allows(Quality::Remux1080p) && !p.allows(Quality::Remux2160p), "{}", p.name);
+            }
+            assert!(!all[0].allows(Quality::Webdl2160p) && all[2].allows(Quality::Webdl2160p) && !all[1].allows(Quality::Bluray1080p));
         }
     }
 }

@@ -18,7 +18,7 @@
       {#each setup.items as i (i.id)}
         <li class:done={i.done}>
           <span class="tick" aria-hidden="true">{i.done ? '✓' : ''}</span>
-          <span class="grow">{#if i.done}{i.label}{:else}<a class="link" href={i.href}>{i.label}</a>{#if i.optional}<span class="faint"> · optional</span>{/if}{#if i.detail}<span class="faint small"> · {i.detail}</span>{/if}{/if}</span>
+          <span class="grow">{#if i.done}{i.label}{:else}<a class="todo" href={i.href}>{i.label}</a>{#if i.optional}<span class="faint">{' · '}optional</span>{/if}{#if i.detail}<span class="faint small">{' · '}{i.detail}</span>{/if}{/if}</span>
         </li>
       {/each}
     </ol>
@@ -46,6 +46,10 @@
   }
   li.done {
     color: var(--muted);
+  }
+  .todo {
+    color: var(--accent);
+    font-weight: 550;
   }
   .tick {
     width: 18px;

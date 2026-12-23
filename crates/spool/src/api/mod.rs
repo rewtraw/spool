@@ -109,8 +109,8 @@ impl Who {
     }
 }
 
-/// Whether the web app asks who you are: once anyone has a password. Until then it is open to
-/// whoever can reach it, as the first person who runs Spool.
+/// Whether anyone has a password, so that the web app asks who you are. Until someone has, it
+/// asks only for them to be made (see [`claim`]), unless it was set to be open to everyone.
 fn sign_in_required(accounts: &[Account]) -> bool {
     accounts.iter().any(|a| !a.password.is_empty())
 }
@@ -128,7 +128,7 @@ fn who(app: &App, headers: &HeaderMap) -> Option<Who> {
             return Some(Who { account: Some(a.id), manages: a.manages });
         }
     }
-    (!sign_in_required(&accounts)).then(|| Who { account: accounts.iter().find(|a| a.enabled && a.manages).map(|a| a.id), manages: true })
+    (!sign_in_required(&accounts) && app.settings.access().open).then(|| Who { account: accounts.iter().find(|a| a.enabled && a.manages).map(|a| a.id), manages: true })
 }
 
 /// What someone who does not run Spool may do: read the library, keep what they have
@@ -187,15 +187,18 @@ fn from_elsewhere(headers: &HeaderMap) -> bool {
 async fn guard(State(app): State<App>, req: axum::extract::Request, next: axum::middleware::Next) -> Response {
     let host = req.headers().get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("");
     // A request without a name comes from a program, not a page in a browser, which always gives one.
-    if !host.is_empty() && !local_name(host) {
-        return ApiError(StatusCode::MISDIRECTED_REQUEST, format!("Spool answers to its address or its name on this network, not {host}")).into_response();
+    let named = app.settings.general();
+    if !host.is_empty() && !local_name(host) && !named.answers_to(host) {
+        return ApiError(StatusCode::MISDIRECTED_REQUEST, format!("Spool answers to its address or its name on this network, not {host}. To reach it by this name as well, add the name under Settings, People, or set SPOOL_HOSTS")).into_response();
     }
     let path = req.uri().path();
     let changes = !matches!(*req.method(), axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS);
-    if changes && path.starts_with("/api/") && from_elsewhere(req.headers()) {
+    // A proxy may pass on a name of its own, so a page at a name Spool was given is its own too.
+    let its_own = req.headers().get(header::ORIGIN).and_then(|o| o.to_str().ok()).is_some_and(|o| named.answers_to(o));
+    if changes && path.starts_with("/api/") && from_elsewhere(req.headers()) && !its_own {
         return ApiError(StatusCode::FORBIDDEN, "a change can only be made from Spool's own pages".into()).into_response();
     }
-    if !path.starts_with("/api/") || path == "/api/login" || path == "/api/session" {
+    if !path.starts_with("/api/") || path == "/api/login" || path == "/api/session" || path == "/api/claim" {
         return next.run(req).await;
     }
     match who(&app, req.headers()) {
@@ -209,7 +212,7 @@ async fn guard(State(app): State<App>, req: axum::extract::Request, next: axum::
     }
 }
 
-async fn login(State(app): State<App>, from: Option<axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>, Json(body): Json<Value>) -> Response {
+async fn login(State(app): State<App>, from: Option<axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
     let from = from.map(|c| c.0 .0.ip());
     // A run of wrong guesses from one place shuts the door to it for a minute, which makes guessing hopeless.
     if !app.login_failures.take(from) {
@@ -217,8 +220,10 @@ async fn login(State(app): State<App>, from: Option<axum::Extension<axum::extrac
     }
     let (name, given) = (body["name"].as_str().unwrap_or_default().trim(), body["password"].as_str().unwrap_or_default());
     let person = app.db.accounts().ok().and_then(|all| all.into_iter().find(|a| a.enabled && a.name.eq_ignore_ascii_case(name)));
-    // One with no password signs in by name, as a player does.
-    match person.filter(|a| a.password.is_empty() || crate::settings::verify_password(&a.password, given)) {
+    // One with no password signs in by name, as a player does: at home, and not at a name the
+    // rest of the world may be able to reach.
+    let at_home = [header::HOST, header::ORIGIN].iter().all(|h| headers.get(h).and_then(|v| v.to_str().ok()).is_none_or(|h| local_name(h.split_once("://").map_or(h, |(_, at)| at))));
+    match person.filter(|a| if a.password.is_empty() { at_home } else { crate::settings::verify_password(&a.password, given) }) {
         Some(a) => {
             app.login_failures.right(from);
             tracing::info!(account = %a.name, "signed in to the web app");
@@ -272,6 +277,8 @@ async fn session(State(app): State<App>, headers: HeaderMap) -> Response {
     let body = Json(json!({
         "required": sign_in_required(&accounts),
         "signed_in": w.is_some(),
+        // Nobody's yet: the first thing to do is to make it someone's.
+        "unclaimed": !sign_in_required(&accounts) && !app.settings.access().open,
         "me": me,
         "manages": w.is_some_and(|w| w.manages),
         "players": g.players_enabled.then(crate::settings::fixed::players_port),
@@ -303,18 +310,7 @@ async fn status(State(app): State<App>) -> R<Value> {
         }
     }
     warnings.extend(app.location_problems());
-    if !sign_in_required(&app.db.accounts()?) {
-        warnings.push("Nobody has a password, so anyone on this network can use Spool. Give yourself one under Settings → Players → People.".into());
-    }
-    if app.settings.servers().iter().all(|s| !s.enabled || s.host.is_empty()) {
-        warnings.push("No usenet server is configured.".into());
-    }
-    if app.db.indexers()?.is_empty() {
-        warnings.push("No indexer is configured.".into());
-    }
-    if g.tmdb_api_key.is_empty() {
-        warnings.push("No TMDB key is set, so new movies cannot be looked up.".into());
-    }
+    // What has yet to be set up is not a fault: it is listed by `setup`, above these.
     Ok(Json(json!({
         "version": env!("CARGO_PKG_VERSION"),
         "paused": g.paused,
@@ -390,6 +386,7 @@ fn api_routes() -> Router<App> {
     Router::new()
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
+        .route("/api/claim", post(claim))
         .route("/api/session", get(session))
         .route("/api/status", get(status))
         .route("/api/busy", get(busy))

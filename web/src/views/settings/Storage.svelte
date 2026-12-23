@@ -21,7 +21,7 @@
   const working = $derived(Object.values(foundBy).some((f: any) => f?.running));
   async function loadPlaces() {
     places = await api.get<any[]>('/locations').catch(() => []);
-    for (const p of places.filter((p) => p.id)) {
+    for (const p of places) {
       const last = await api.get<any>(`/locations/${p.id}/found`).catch(() => null);
       if (last) {
         foundBy[p.id] = last;
@@ -160,6 +160,8 @@
     <div class="row wrap">
       <b>{main.name || 'Library'}</b>
       {#if seen}<span class="small" class:warn={!seen.online}>{[seen.online ? 'Reachable' : 'Cannot be reached', 'the main location', general.new_titles_location === 0 ? 'new titles go here' : '', `${seen.titles} ${seen.titles === 1 ? 'title' : 'titles'}`, seen.bytes ? bytes(seen.bytes) : '', seen.free != null ? `${bytes(seen.free)} free` : ''].filter(Boolean).join(' · ')}</span>{/if}
+      <span class="grow"></span>
+      {#if seen && (seen.movie_root || seen.series_root)}<button class="btn small" type="button" disabled={!seen.online || working} onclick={() => lookThrough(0)}>Look for films and shows</button>{/if}
     </div>
     {#if main.movie_root || main.series_root || main.music_root || main.audiobook_root || main.video_root}<div class="mono small faint where">{[main.movie_root, main.series_root, main.music_root, main.audiobook_root, main.video_root].filter(Boolean).join(' · ')}</div>{/if}
     {#if !main.movie_root && !main.series_root}
@@ -181,6 +183,7 @@
     <label class="check"><input type="radio" bind:group={general.new_titles_location} value={0} /> New titles go here</label>
     </details>
     {#if seen}{@render checked(0)}{/if}
+    {@render foundOn(main)}
   </div>
   {/if}
 {/snippet}
@@ -197,14 +200,14 @@
       {#if l.movie_root || l.series_root || l.music_root || l.audiobook_root || l.video_root}<div class="mono small faint where">{[l.movie_root, l.series_root, l.music_root, l.audiobook_root, l.video_root].filter(Boolean).join(' · ')}</div>{/if}
       <details open={!l.id}>
       <summary class="small">Folders, and what Spool may do here</summary>
-      <label class="field">Name<input class="input" bind:value={l.name} placeholder="Goliath" /></label>
+      <label class="field">Name<input class="input" bind:value={l.name} placeholder="NAS" /></label>
       <div class="cols">
-        <label class="field">Movies<input class="input mono" bind:value={l.movie_root} list={sharedBy(l)} placeholder="/Volumes/Goliath/movies" /></label>
-        <label class="field">Series<input class="input mono" bind:value={l.series_root} list={sharedBy(l)} placeholder="/Volumes/Goliath/tv" /></label>
+        <label class="field">Movies<input class="input mono" bind:value={l.movie_root} list={sharedBy(l)} placeholder="/Volumes/NAS/movies" /></label>
+        <label class="field">Series<input class="input mono" bind:value={l.series_root} list={sharedBy(l)} placeholder="/Volumes/NAS/tv" /></label>
       </div>
-      <label class="field">Music <span class="faint">(optional; a folder for each album)</span><input class="input mono" bind:value={l.music_root} list={sharedBy(l)} placeholder="/Volumes/Goliath/music" /></label>
-      <label class="field">Audiobooks <span class="faint">(optional; a folder for each author)</span><input class="input mono" bind:value={l.audiobook_root} list={sharedBy(l)} placeholder="/Volumes/Goliath/audiobooks" /></label>
-      <label class="field">Videos <span class="faint">(optional; from YouTube and other sites, a folder for each channel)</span><input class="input mono" bind:value={l.video_root} list={sharedBy(l)} placeholder="/Volumes/Goliath/videos" /></label>
+      <label class="field">Music <span class="faint">(optional; a folder for each album)</span><input class="input mono" bind:value={l.music_root} list={sharedBy(l)} placeholder="/Volumes/NAS/music" /></label>
+      <label class="field">Audiobooks <span class="faint">(optional; a folder for each author)</span><input class="input mono" bind:value={l.audiobook_root} list={sharedBy(l)} placeholder="/Volumes/NAS/audiobooks" /></label>
+      <label class="field">Videos <span class="faint">(optional; from YouTube and other sites, a folder for each channel)</span><input class="input mono" bind:value={l.video_root} list={sharedBy(l)} placeholder="/Volumes/NAS/videos" /></label>
       <label class="check"><input type="checkbox" bind:checked={l.manage} onchange={() => { if (!l.manage && general.new_titles_location === l.id) general.new_titles_location = 0; }} /> Let Spool change files here</label>
       <span class="hint">Off, Spool lists and plays what is here and changes nothing: no downloads, upgrades, renames, subtitles or deletions. On, it treats this location like the main one.</span>
       <div class="cols">
@@ -226,52 +229,56 @@
       <div><button class="btn small ghost danger" type="button" onclick={() => general.locations.splice(i, 1)}>Remove this location</button></div>
       </details>
       {#if p}{@render checked(l.id)}{/if}
-      {#if foundBy[l.id]}
-        {@const found = foundBy[l.id]}
-        <div class="found">
-          {#if found.running}
-            <p class="muted">{found.step === 'adding' ? 'Adding' : 'Looking'}: {found.done} of {found.total || '…'} folders.</p>
-          {:else}
-            <p><b>{found.message}.</b> Nothing on the location is moved or changed by adding.</p>
-            {#if foundIn(found, 'unclear').length}
-              <details>
-                <summary>Unclear ({foundIn(found, 'unclear').length}): choose what each is, or leave it out</summary>
-                <div class="list">
-                  {#each foundIn(found, 'unclear') as f (f.folder)}
-                    <div class="item">
-                      <div class="mono small">{f.folder}</div>
-                      <div class="row wrap">
-                        {#each f.matches as m}
-                          <button class="btn small" class:primary={picks[f.folder] === m} type="button" onclick={() => (picks[f.folder] === m ? delete picks[f.folder] : (picks[f.folder] = m))}>{m.title}{m.year ? ` (${m.year})` : ''}</button>
-                        {/each}
-                      </div>
-                    </div>
-                  {/each}
-                </div>
-              </details>
-            {/if}
-            {#each [['unknown', 'Not recognised'], ['have', 'Already in the library'], ['failed', 'Could not be added'], ['new', 'To add'], ['added', 'Added']] as [state, label]}
-              {#if foundIn(found, state).length}
-                <details>
-                  <summary>{label} ({foundIn(found, state).length})</summary>
-                  <div class="list">
-                    {#each foundIn(found, state) as f (f.folder)}
-                      <div class="item"><div class="mono small">{f.folder}</div><div class="faint small">{#if f.matches[0]}{f.matches[0].title}{f.matches[0].year ? ` (${f.matches[0].year})` : ''}{#if f.note} · {/if}{/if}{f.note}</div></div>
+      {@render foundOn(l)}
+    </div>
+{/snippet}
+
+{#snippet foundOn(l: any)}
+  {#if foundBy[l.id]}
+    {@const found = foundBy[l.id]}
+    <div class="found">
+      {#if found.running}
+        <p class="muted">{found.step === 'adding' ? 'Adding' : 'Looking'}: {found.done} of {found.total || '…'} folders.</p>
+      {:else}
+        <p><b>{found.message}.</b>{#if found.found?.length}{' '}Nothing on the location is moved or changed by adding.{/if}</p>
+        {#if foundIn(found, 'unclear').length}
+          <details>
+            <summary>Unclear ({foundIn(found, 'unclear').length}): choose what each is, or leave it out</summary>
+            <div class="list">
+              {#each foundIn(found, 'unclear') as f (f.folder)}
+                <div class="item">
+                  <div class="mono small">{f.folder}</div>
+                  <div class="row wrap">
+                    {#each f.matches as m}
+                      <button class="btn small" class:primary={picks[f.folder] === m} type="button" onclick={() => (picks[f.folder] === m ? delete picks[f.folder] : (picks[f.folder] = m))}>{m.title}{m.year ? ` (${m.year})` : ''}</button>
                     {/each}
                   </div>
-                </details>
-              {/if}
-            {/each}
-            {#if foundIn(found, 'new').length + pickedOn(l.id).length}
-              <div class="row wrap">
-                <button class="btn primary" type="button" onclick={() => addFound(l.id)}>Add {foundIn(found, 'new').length + pickedOn(l.id).length} to the library</button>
-                {#if l.manage}<label class="check"><input type="checkbox" bind:checked={monitorAdopted} /> Monitor them, so Spool looks for upgrades and missing episodes</label>{/if}
+                </div>
+              {/each}
+            </div>
+          </details>
+        {/if}
+        {#each [['unknown', 'Not recognised'], ['have', 'Already in the library'], ['failed', 'Could not be added'], ['new', 'To add'], ['added', 'Added']] as [state, label]}
+          {#if foundIn(found, state).length}
+            <details>
+              <summary>{label} ({foundIn(found, state).length})</summary>
+              <div class="list">
+                {#each foundIn(found, state) as f (f.folder)}
+                  <div class="item"><div class="mono small">{f.folder}</div><div class="faint small">{#if f.matches[0]}{f.matches[0].title}{f.matches[0].year ? ` (${f.matches[0].year})` : ''}{#if f.note} · {/if}{/if}{f.note}</div></div>
+                {/each}
               </div>
-            {/if}
+            </details>
           {/if}
-        </div>
+        {/each}
+        {#if foundIn(found, 'new').length + pickedOn(l.id).length}
+          <div class="row wrap">
+            <button class="btn primary" type="button" onclick={() => addFound(l.id)}>Add {foundIn(found, 'new').length + pickedOn(l.id).length} to the library</button>
+            {#if l.manage}<label class="check"><input type="checkbox" bind:checked={monitorAdopted} /> Monitor them, so Spool looks for upgrades and missing episodes</label>{/if}
+          </div>
+        {/if}
       {/if}
     </div>
+  {/if}
 {/snippet}
 
 {#snippet linkCard(h: any, i: number)}

@@ -38,15 +38,18 @@ Debian's and Ubuntu's `7zip` cannot open RAR archives. Spool unpacks the common 
 
 ## The first settings
 
-Open the web app. Until Spool has what it needs, Home and Settings show **Getting Spool ready**, a short list in which each item links to where it is given:
+Open the web app. A new Spool first asks who runs it: a name, and a password of eight letters or more. Nothing else answers until that is done, so do it before anyone else can reach the address. Then, until Spool has what it needs, Home and Settings show **Getting Spool ready**, a short list in which each item links to where it is given:
 
 1. **Where the library is**, under Settings, Storage. For a new library, give one folder and Spool makes Movies, TV Shows, Music, Audiobooks, Videos and Downloads inside it. For a library you already have, give its folders instead. If it is on a disk that can be unplugged, Spool works that out, and pauses while the disk is not there instead of writing somewhere else.
 2. **A Usenet provider**, under Settings, Connections: its address and sign-in. Test signs in and says what it found.
 3. **An indexer**, in the same place: a Newznab indexer's address and API key.
 4. **A TMDB key**, in the same place, free from [themoviedb.org](https://www.themoviedb.org/settings/api). Films are looked up with it; series come from TVmaze, which needs none.
-5. **Someone to sign in as**, under Settings, People, optional: once anyone has a password the app asks who you are, which matters as soon as anyone else can reach the address.
 
-Everything else has a sensible value already. Settings has four tabs:
+A folder that is not there, or that Spool may not write in, is refused with the reason. In a container, so is one that was never shared with it, since what was filed there would be lost with the container.
+
+Everything else has a sensible value already. New titles are fetched under a quality profile called **Balanced**, 1080p at a moderate size. **Save space** and **Best picture**, which takes 4K, are there too, and all three can be changed under Settings, Preferences.
+
+Settings has four tabs:
 
 | Tab | What it holds |
 | --- | --- |
@@ -56,6 +59,10 @@ Everything else has a sensible value already. Settings has four tabs:
 | People | Who signs in, the players each uses, what they have watched and asked for, and serving the library to players. |
 
 What Spool does by itself, with a button to do each now, is under Activity, Upkeep, beside how the library stands with Plex, the music folders and the book index. What is using the disks, and compact versions to make, are under Activity, Space.
+
+## Reaching it by a name of its own
+
+Spool answers to its address and to its names on the local network. Behind a reverse proxy, or at a name such as `spool.example.com`, give it the name under Settings, People, **Names Spool answers to**, or set `SPOOL_HOSTS` where it runs (a list with commas). Any other name is refused, which stops a web page elsewhere from passing itself off as Spool. An account with no password cannot sign in to the web app that way.
 
 ## Pausing it
 

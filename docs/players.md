@@ -67,7 +67,7 @@ Finding Spool by itself works only on the local network. Over a private network,
 Each person has an account of their own, which they sign in to the web app and to a player with. What they have watched, where they stopped and what comes next are theirs: one person finishing a film does not mark it watched for another. Accounts are kept under Settings, People.
 
 - **Runs Spool.** Someone who runs Spool can change everything: settings, downloads, deleting. Anyone else can browse the library in the web app, mark what they have watched, and ask for more where players ask. There is always someone left who runs it; the first person added does.
-- **A password** is the account's own. One with none lets anyone who can reach Spool and knows the name sign in as them. Once anyone has a password, the web app asks everyone who they are; until then it is open, as the first person who runs Spool.
+- **A password** is the account's own. One with none lets anyone on the local network who knows the name sign in as them. The web app always asks who you are; until anyone has a password it asks for one to be made, for the first person who runs Spool.
 - **A new password** signs that person out of every player and browser but the one it was set from, and nobody else.
 - **Stop sign-in** turns an account away without removing it: its players are signed out, and what it has watched is kept for when it is allowed again.
 - **Removing** an account removes what it watched and played with it. The library is not touched.

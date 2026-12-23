@@ -150,6 +150,10 @@ impl World {
         // tested; the tests about room set this for themselves.
         g.min_free_gb = 0;
         app.settings.set_general(&g).unwrap();
+        // Used without signing in, but by the tests about that.
+        let mut access = app.settings.access();
+        access.open = true;
+        app.settings.set_access(&access).unwrap();
         app.settings.set_servers(&[usenet.config("main", 0, 4)]).unwrap();
         app.apply_engine_config();
         let mut ix: Indexer = serde_json::from_value(serde_json::json!({"name": "Fake", "url": format!("http://{addr}"), "api_key": INDEXER_KEY})).unwrap();
@@ -5652,9 +5656,18 @@ async fn a_video_from_a_site_is_filed_under_its_channel_with_its_captions() {
 #[tokio::test(flavor = "multi_thread")]
 async fn settings_change_only_what_is_sent_and_keep_their_secrets() {
     use serde_json::{json, Value};
-    let w = World::new(Mode::Active).await;
+    // A stand-in for TMDB that knows every key but one.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let keys = format!("http://{}", listener.local_addr().unwrap());
+    let asked = |axum::extract::RawQuery(q): axum::extract::RawQuery| async move { if q.as_deref() == Some("api_key=wrong") { axum::http::StatusCode::UNAUTHORIZED } else { axum::http::StatusCode::OK } };
+    tokio::spawn(async move { axum::serve(listener, axum::Router::new().route("/configuration", get(asked))).await.unwrap() });
+    let w = World::with_sources(Mode::Active, Some((&keys, &keys))).await;
     let api = spool::api::router(w.app.clone());
-    let (status, _) = call(&api, "PATCH", "/api/settings", json!({"tmdb_api_key": "secret-one", "books": {"annas_key": "secret-two"}})).await;
+    let (status, said) = call(&api, "PATCH", "/api/settings", json!({"tmdb_api_key": "wrong"})).await;
+    assert!(status == 400 && said.to_string().contains("TMDB does not know that key"), "{status} {said}");
+    let (status, said) = call(&api, "PATCH", "/api/settings", json!({"tmdb_api_key": "eyJhbGciOiJIUzI1NiJ9"})).await;
+    assert!(status == 400 && said.to_string().contains("the shorter one"), "{status} {said}");
+    let (status, _) = call(&api, "PATCH", "/api/settings", json!({"tmdb_api_key": " secret-one ", "books": {"annas_key": "secret-two"}})).await;
     assert_eq!(status, 200);
     // Two pages saving at once each keep what the other changed.
     let (a, b) = tokio::join!(call(&api, "PATCH", "/api/settings", json!({"min_free_gb": 33})), call(&api, "PATCH", "/api/settings", json!({"books": {"languages": "en, fr"}})));
@@ -5793,4 +5806,87 @@ async fn a_private_video_is_kept_from_players_the_history_and_those_who_only_wat
     assert_eq!(call_as(&router, as_me, "POST", &format!("/api/channels/{}/private", t.id), json!({"private": false})).await.0, 200);
     assert_eq!(call_as(&router, as_me, "POST", &format!("/api/episodes/{}/private", eps[1]), json!({"private": false})).await.0, 200);
     assert_eq!(offered("Episode", "mine").await, ["Kept close", "Open"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_spool_asks_only_for_someone_to_run_it() {
+    use serde_json::{json, Value};
+    use tower::ServiceExt;
+    let w = World::new(Mode::Active).await;
+    let mut access = w.app.settings.access();
+    access.open = false;
+    w.app.settings.set_access(&access).unwrap();
+    let router = spool::api::router(w.app.clone());
+    let (_, s) = call(&router, "GET", "/api/session", Value::Null).await;
+    assert_eq!((s["unclaimed"].as_bool(), s["signed_in"].as_bool()), (Some(true), Some(false)), "{s}");
+    assert_eq!(call(&router, "GET", "/api/status", Value::Null).await.0, 401);
+    assert_eq!(call(&router, "PATCH", "/api/settings", json!({"language": "french"})).await.0, 401);
+    // A program with the key needs nobody.
+    assert_eq!(call_as(&router, Some(("x-api-key", &access.api_key)), "GET", "/api/status", Value::Null).await.0, 200);
+
+    assert_eq!(call(&router, "POST", "/api/claim", json!({"name": "Ada", "password": "short"})).await.0, 400);
+    let ask = |host: &str, uri: &str, body: Value, origin: Option<&str>| {
+        let mut req = axum::http::Request::builder().method("POST").uri(uri).header("host", host).header("content-type", "application/json");
+        if let Some(o) = origin {
+            req = req.header("origin", o);
+        }
+        router.clone().oneshot(req.body(axum::body::Body::from(body.to_string())).unwrap())
+    };
+    let person = json!({"name": "Ada", "password": "long enough"});
+    assert_eq!(ask("nas:7979", "/api/claim", person.clone(), Some("https://evil.example.com")).await.unwrap().status(), 403);
+    let made = ask("nas:7979", "/api/claim", person.clone(), Some("http://nas:7979")).await.unwrap();
+    assert_eq!(made.status(), 200);
+    let cookie = made.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
+    let ada = Some(("cookie", cookie.as_str()));
+    // It is hers, under the account that was there, and nobody else can take it.
+    let people = w.app.db.accounts().unwrap();
+    assert_eq!((people.len(), people[0].name.as_str(), people[0].manages), (1, "Ada", true));
+    assert_eq!(call(&router, "POST", "/api/claim", json!({"name": "Eve", "password": "long enough"})).await.0, 409);
+    assert_eq!(call(&router, "GET", "/api/status", Value::Null).await.0, 401);
+    assert_eq!(call_as(&router, ada, "GET", "/api/status", Value::Null).await.0, 200);
+    // The last password cannot be taken away, which would leave it to whoever came next.
+    assert_eq!(call_as(&router, ada, "PUT", &format!("/api/accounts/{}", people[0].id), json!({"password": ""})).await.0, 409);
+
+    // Reached by another name only once it is given it, and then by its own pages alone.
+    assert_eq!(ask("spool.example.com", "/api/login", person.clone(), None).await.unwrap().status(), 421);
+    assert_eq!(call_as(&router, ada, "PATCH", "/api/settings", json!({"hosts": "spool.example.com"})).await.0, 200);
+    assert_eq!(ask("spool.example.com", "/api/login", person.clone(), Some("https://spool.example.com")).await.unwrap().status(), 200);
+    assert_eq!(ask("spool:7979", "/api/login", person.clone(), Some("https://spool.example.com")).await.unwrap().status(), 200, "a proxy that passes on its own name for Spool");
+    assert_eq!(ask("spool.example.com", "/api/login", person.clone(), Some("https://evil.example.com")).await.unwrap().status(), 403);
+    // Someone with no password signs in by name at home, and not from out there.
+    assert_eq!(call_as(&router, ada, "POST", "/api/accounts", json!({"name": "Kid"})).await.0, 200);
+    assert_eq!(ask("nas:7979", "/api/login", json!({"name": "Kid", "password": ""}), None).await.unwrap().status(), 200);
+    assert_eq!(ask("spool.example.com", "/api/login", json!({"name": "Kid", "password": ""}), None).await.unwrap().status(), 401);
+    assert_eq!(ask("spool:7979", "/api/login", json!({"name": "Kid", "password": ""}), Some("https://spool.example.com")).await.unwrap().status(), 401);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_that_is_not_there_is_refused_and_a_new_spool_has_profiles() {
+    use serde_json::{json, Value};
+    let w = World::new(Mode::Active).await;
+    let api = spool::api::router(w.app.clone());
+    let at = |rel: &str| w.root.join(rel).to_string_lossy().to_string();
+    let before = w.app.settings.general();
+    let (status, said) = call(&api, "PATCH", "/api/settings", json!({"locations": [{"id": 0, "movie_root": "/no/such/place/Movies", "series_root": at("TV Shows")}]})).await;
+    assert!(status == 400 && said.to_string().contains("/no/such/place/Movies is not there"), "{status} {said}");
+    assert_eq!(call(&api, "PATCH", "/api/settings", json!({"downloads_dir": "/no/such/place"})).await.0, 400);
+    assert_eq!(w.app.settings.general().locations, before.locations, "nothing was changed");
+    // One folder inside another that is there is made.
+    assert_eq!(call(&api, "PATCH", "/api/settings", json!({"locations": [{"id": 0, "movie_root": at("Films"), "series_root": at("TV Shows")}]})).await.0, 200);
+    assert!(w.root.join("Films").is_dir());
+    // Gone since: the list of what is needed says so.
+    std::fs::remove_dir(w.root.join("Films")).unwrap();
+    let (_, setup) = call(&api, "GET", "/api/setup", Value::Null).await;
+    assert_eq!(setup["items"][0]["done"], false, "{setup}");
+    assert_eq!(call(&api, "PATCH", "/api/settings", json!({"min_free_gb": 5})).await.0, 200, "and other settings can still be changed");
+
+    for p in w.app.db.profiles().unwrap() {
+        w.app.db.delete_profile(p.id).unwrap();
+    }
+    w.app.first_profiles().unwrap();
+    w.app.first_profiles().unwrap();
+    let (all, g) = (w.app.db.profiles().unwrap(), w.app.settings.general());
+    assert_eq!(all.len(), 6);
+    let named = |id: i64| all.iter().find(|p| p.id == id).map(|p| (p.name.as_str(), p.kind.as_str()));
+    assert_eq!((named(g.default_movie_profile), named(g.default_series_profile)), (Some(("Balanced", "movie")), Some(("Balanced", "tv"))));
 }

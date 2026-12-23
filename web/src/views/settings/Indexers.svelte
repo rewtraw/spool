@@ -31,7 +31,7 @@
   }
 </script>
 
-<fieldset class="card">
+<fieldset class="card" id="indexers">
   <legend>Indexers</legend>
   {#each indexers as ix, i}
     <div class="place">

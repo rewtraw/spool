@@ -130,7 +130,7 @@ async fn handle(State(app): State<App>, Path(method): Path<String>, from: Option
     let headers = req.headers().clone();
     // As for the web app: a name someone else's web page could point at this machine is refused.
     let host = headers.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("");
-    if !host.is_empty() && !crate::api::local_name(host) {
+    if !host.is_empty() && !crate::api::local_name(host) && !app.settings.general().answers_to(host) {
         return (StatusCode::MISDIRECTED_REQUEST, format!("Spool answers to its address or its name on this network, not {host}")).into_response();
     }
     // What is offered is said to anyone, before signing in.
@@ -178,7 +178,9 @@ async fn sign_in(app: &App, p: &Params, headers: &HeaderMap, from: Option<std::n
     };
     if who.password.is_empty() {
         // A name alone is no proof of who sent it; a page elsewhere could send it too.
-        if from_a_web_page_elsewhere(headers) {
+        // Nor is it enough at a name the rest of the world may be able to reach.
+        let host = headers.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("");
+        if from_a_web_page_elsewhere(headers) || (!host.is_empty() && !crate::api::local_name(host)) {
             return Err(Fail::WrongPassword);
         }
         return Ok(who);

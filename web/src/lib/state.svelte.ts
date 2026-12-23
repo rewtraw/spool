@@ -31,6 +31,8 @@ export const app = $state({
   clipTick: 0,
   online: true,
   signedOut: false,
+  /** Nobody has a password yet, so the first thing to do is to make this Spool someone's. */
+  unclaimed: false,
   /** Who is signed in, when it is a person, and whether they run Spool or only watch. */
   me: null as { id: number; name: string } | null,
   manages: true,
@@ -197,7 +199,8 @@ export function connect() {
 
 export async function boot() {
   const session = await api.get('/session').catch(() => ({ required: false, signed_in: true, me: null, manages: true, players: null }));
-  if (session.required && !session.signed_in) {
+  app.unclaimed = !!session.unclaimed;
+  if (!session.signed_in) {
     app.signedOut = true;
     return;
   }

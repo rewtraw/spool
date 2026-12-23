@@ -42,8 +42,13 @@ jobs:
       - name: The image starts and answers
         run: |
           docker run -d --name spool -p 7979:7979 spool
-          for i in $(seq 1 30); do curl -fsS localhost:7979/api/status && break; sleep 1; done
-          curl -fsS localhost:7979/api/status | grep -q '"mode":"shadow"'
+          for i in $(seq 1 30); do curl -fsS localhost:7979/api/session && break; sleep 1; done
+          # A new one is nobody's: it asks for someone to run it, and does nothing else until then.
+          curl -fsS localhost:7979/api/session | grep -q '"unclaimed":true'
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:7979/api/status)" = 401
+          curl -fsS -c jar -H 'content-type: application/json' -d '{"name":"ci","password":"only for this"}' localhost:7979/api/claim
+          # A folder that was not shared with the container is refused.
+          curl -s -b jar -X PATCH -H 'content-type: application/json' -d '{"downloads_dir":"/downloads"}' localhost:7979/api/settings | grep -q 'inside the container'
           curl -fsS localhost:7979/ | grep -qi '<title>'
           docker exec spool sh -c 'par2 -V >/dev/null && 7zz i | grep -qi rar && ffprobe -version >/dev/null && test -f /data/spool.db && test -f /data/spool.log'
           docker logs spool | tail -5

@@ -100,6 +100,53 @@ fn someone_runs_it(app: &App, changed: Option<&Account>, gone: Option<i64>) -> R
     }
 }
 
+/// Once Spool is somebody's, a password has to be left: with none, the next to open the page
+/// could make it theirs.
+fn a_password_is_left(app: &App, changed: Option<&Account>, gone: Option<i64>) -> Result<(), ApiError> {
+    let accounts = app.db.accounts()?;
+    if app.settings.access().open || !sign_in_required(&accounts) {
+        return Ok(());
+    }
+    let left = accounts.iter().filter(|a| Some(a.id) != gone).map(|a| changed.filter(|c| c.id == a.id).unwrap_or(a)).any(|a| !a.password.is_empty());
+    match left {
+        true => Ok(()),
+        false => Err(ApiError(StatusCode::CONFLICT, "somebody has to have a password, or the next person to open Spool could make it theirs".into())),
+    }
+}
+
+/// Make a Spool nobody has a password for yet someone's: the first thing a new one asks.
+/// Whoever it was used as until now keeps what they have watched.
+pub(super) async fn claim(State(app): State<App>, Json(b): Json<Value>) -> Result<Response, ApiError> {
+    let name = named(b["name"].as_str().unwrap_or_default())?;
+    let password = b["password"].as_str().unwrap_or_default();
+    if password.chars().count() < 8 {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "a password of eight letters or more, please".into()));
+    }
+    let hash = hashed(password)?;
+    let id = {
+        let _one_at_a_time = PEOPLE.lock().unwrap_or_else(|e| e.into_inner());
+        let accounts = app.db.accounts()?;
+        if sign_in_required(&accounts) {
+            return Err(ApiError(StatusCode::CONFLICT, "this Spool is somebody's already: sign in".into()));
+        }
+        let mine = accounts.iter().find(|a| a.enabled && a.manages).map(|a| a.id);
+        taken(&app, &name, mine.unwrap_or(0))?;
+        let id = match mine {
+            Some(id) => id,
+            None => app.db.add_account(&name, "")?,
+        };
+        let mut a = app.db.account(id)?.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no such account".into()))?;
+        (a.name, a.password, a.manages, a.enabled) = (name.clone(), hash, true, true);
+        app.db.save_account(&a)?;
+        app.db.remove_devices(None, Some(id))?;
+        id
+    };
+    sign_out_everywhere(&app, id, None);
+    app.reload_players();
+    tracing::info!(account = %name, "Spool has someone to run it");
+    Ok(([(header::SET_COOKIE, new_session(&app, id))], Json(json!({"ok": true}))).into_response())
+}
+
 /// Change an account. A new password, or an account that may no longer sign in, signs its
 /// players and its browsers out: what they hold was given under what no longer stands. The
 /// browser that changed its own password stays in.
@@ -129,6 +176,7 @@ pub(super) async fn account_change(State(app): State<App>, headers: HeaderMap, P
         a.manages = manages;
     }
     someone_runs_it(&app, Some(&a), None)?;
+    a_password_is_left(&app, Some(&a), None)?;
     app.db.save_account(&a)?;
     if out {
         app.db.remove_devices(None, Some(id))?;
@@ -143,6 +191,7 @@ pub(super) async fn account_change(State(app): State<App>, headers: HeaderMap, P
 pub(super) async fn account_remove(State(app): State<App>, Path(id): Path<i64>) -> R<Value> {
     let _one_at_a_time = PEOPLE.lock().unwrap_or_else(|e| e.into_inner());
     someone_runs_it(&app, None, Some(id))?;
+    a_password_is_left(&app, None, Some(id))?;
     app.db.remove_account(id)?;
     sign_out_everywhere(&app, id, None);
     app.reload_players();

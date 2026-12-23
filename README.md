@@ -2,6 +2,8 @@
 <h1 align="center">Spool</h1>
 <p align="center">One service that finds, downloads, verifies and files movies and television.<br>It does the work of Radarr, Sonarr and SABnzbd in a single process with a single queue and a single web app.</p>
 
+> **Spool is for Usenet.** It needs a Usenet provider and a Newznab indexer, both of which usually cost a few dollars a month. It does not use torrents.
+
 ![The library](docs/assets/library.png)
 
 ## What it does
@@ -82,11 +84,7 @@ cargo run --release -p spool -- serve            # http://localhost:7979
 
 Debian's and Ubuntu's `7zip` cannot open RAR archives. Spool unpacks the common uncompressed kind itself, so most posts are unaffected; for the rest, install 7-Zip from [its own releases](https://github.com/ip7z/7zip/releases), as the container image does.
 
-Then, in Settings:
-
-1. **General**: where movies and series live, where to download to, and a free [TMDB API key](https://www.themoviedb.org/settings/api) for movie lookups. If anyone else can reach the address, add yourself with a password under **Players**, People.
-2. **Usenet**: one or more providers.
-3. **Indexers**: one or more Newznab indexers.
+The first page asks for a name and a password for whoever runs it. Then the home page lists what is left, each with a link to where it goes: the library's folders, a Usenet provider, an indexer, and a free [TMDB API key](https://www.themoviedb.org/settings/api) for looking up films. Films and shows you already have are brought in from Settings, Storage, with **Look for films and shows**.
 
 Brought over from Radarr and Sonarr, Spool starts paused: it reads the indexer feeds and notes what it would download, and downloads nothing by itself. **Resume** on Activity, or `spool resume`, sets it going once nothing else manages the same folders.
 

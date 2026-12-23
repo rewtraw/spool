@@ -203,6 +203,7 @@ async fn main() -> Result<()> {
         Command::Helper { .. } | Command::Clip { .. } => unreachable!("handled above"),
         Command::Serve { bind } => {
             let app = App::start(&dir, db).await?;
+            app.first_profiles()?;
             // Ask for access to the media volume now, so any consent prompt appears at startup
             // rather than in the middle of the first import.
             let _ = app.volume_ok();
@@ -349,6 +350,7 @@ async fn main() -> Result<()> {
         }
         Command::Demo { folder } => {
             let app = App::start(&dir, db).await?;
+            app.first_profiles()?;
             let titles = spool::demo::seed(&app, &folder).await?;
             println!("A demonstration library of {titles} titles is under {}", folder.display());
         }

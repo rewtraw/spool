@@ -100,6 +100,15 @@ pub(super) async fn patch_settings(State(app): State<App>, Json(mut change): Jso
             }
         }
     }
+    // Spaces come along when a key is copied from a page.
+    if let Some(key) = change.get("tmdb_api_key").and_then(Value::as_str).map(|k| k.trim().to_string()) {
+        if !key.is_empty() && key != app.settings.general().tmdb_api_key {
+            if let Some(why) = app.meta.key_refused(&key).await {
+                return Err(bad(why));
+            }
+        }
+        change["tmdb_api_key"] = json!(key);
+    }
     let watch = app.clone();
     let result = app.settings.update(|g| {
         let old = g.clone();
@@ -150,15 +159,25 @@ fn settle(app: &App, old: &General, g: &mut General) -> Result<(), String> {
     let list = std::mem::take(&mut g.locations);
     g.locations = app.tidy_locations(list)?;
     // A main folder given inside a folder that is there is made, so one folder chosen for the
-    // whole library is enough; made first, so the disk it is on is found below. One whose
-    // parent is not there is left: its disk may be away.
+    // whole library is enough; made first, so the disk it is on is found below. One that
+    // cannot be used is refused, with why. One that was there before is left as it is: its
+    // disk may be away.
+    if g.downloads_dir != old.downloads_dir && !g.downloads_dir.is_empty() {
+        if let Some(why) = crate::app::folder_problem(&g.downloads_dir) {
+            return Err(why);
+        }
+    }
     if let (Some(main), was) = (g.locations.iter().find(|l| l.id == 0), old.main()) {
         for (new, before) in [(&main.movie_root, &was.movie_root), (&main.series_root, &was.series_root), (&main.music_root, &was.music_root), (&main.audiobook_root, &was.audiobook_root), (&main.video_root, &was.video_root)] {
+            if new == before || new.is_empty() {
+                continue;
+            }
+            if let Some(why) = crate::app::folder_problem(new) {
+                return Err(why);
+            }
             let dir = std::path::Path::new(new.as_str());
-            if new != before && !new.is_empty() && !dir.exists() && dir.parent().is_some_and(|p| p.is_dir()) {
-                if let Err(e) = std::fs::create_dir(dir) {
-                    tracing::warn!(folder = %new, error = %e, "a library folder could not be made");
-                }
+            if !dir.exists() {
+                std::fs::create_dir(dir).map_err(|e| format!("{new} could not be made: {e}"))?;
             }
         }
     }
@@ -366,17 +385,17 @@ pub(super) async fn setup(State(app): State<App>) -> R<Value> {
     let places = app.placement().0;
     let with_folders = |l: &crate::settings::Location| !l.movie_root.is_empty() || !l.series_root.is_empty();
     let has_folders = places.iter().any(|(l, _)| with_folders(l));
-    let reachable = places.iter().any(|(l, on)| *on && with_folders(l));
+    // The main folders count as there while no disk of theirs is missing, so they are looked at too.
+    let there = |l: &crate::settings::Location| l.id != 0 || [&l.movie_root, &l.series_root].into_iter().filter(|r| !r.is_empty()).all(|r| std::path::Path::new(r).is_dir());
+    let reachable = places.iter().any(|(l, on)| *on && with_folders(l) && there(l));
     let providers = app.settings.servers().iter().any(|s| s.enabled && !s.host.trim().is_empty());
     let indexers = app.db.indexers()?.iter().any(|i| !i.url.trim().is_empty() && (i.enable_rss || i.enable_search));
-    let signs_in = app.db.accounts()?.iter().any(|a| a.enabled && !a.password.is_empty());
     let item = |id: &str, label: &str, done: bool, detail: &str, href: &str, optional: bool| json!({"id": id, "label": label, "done": done, "detail": detail, "href": href, "optional": optional});
     let items = vec![
         item("library", "Where the library is", has_folders && reachable, if !has_folders { "A folder for films and one for series, or one folder to hold both." } else if !reachable { "Its folders cannot be reached: is the disk there?" } else { "" }, "#/settings/storage", false),
-        item("usenet", "A Usenet provider", providers, "Its address and sign-in. Without one nothing can be downloaded.", "#/settings/connections", false),
-        item("indexer", "An indexer", indexers, "Its address and key. Without one no releases are found.", "#/settings/connections", false),
-        item("tmdb", "A TMDB key", !g.tmdb_api_key.is_empty(), "Free from themoviedb.org. Films are looked up with it; series need none.", "#/settings/connections", false),
-        item("person", "Someone to sign in as", signs_in, "A name and password, so nobody else who can reach Spool can change it.", "#/settings/people", true),
+        item("usenet", "A Usenet provider", providers, "Its address and sign-in. Without one nothing can be downloaded.", "#/settings/connections?at=usenet", false),
+        item("indexer", "An indexer", indexers, "Its address and key. Without one no releases are found.", "#/settings/connections?at=indexers", false),
+        item("tmdb", "A TMDB key", !g.tmdb_api_key.is_empty(), "Free from themoviedb.org. Films are looked up with it; series need none.", "#/settings/connections?at=tmdb", false),
     ];
     let ready = items.iter().all(|i| i["done"] == true || i["optional"] == true);
     Ok(Json(json!({"ready": ready, "items": items})))

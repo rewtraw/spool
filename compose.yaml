@@ -25,3 +25,5 @@ services:
       - /path/to/media:/media
     environment:
       TZ: Etc/UTC
+      # A name of its own that Spool is also reached by, such as behind a reverse proxy.
+      # SPOOL_HOSTS: spool.example.com

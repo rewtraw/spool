@@ -82,6 +82,17 @@ impl Metadata {
         Ok(r.json().await.map_err(|e| anyhow!("{}", e.without_url()))?)
     }
 
+    /// Why TMDB will not take a key, in words for whoever pasted it; None when it takes it, or
+    /// when it cannot be asked just now.
+    pub async fn key_refused(&self, key: &str) -> Option<String> {
+        // TMDB shows two on one page, and the longer is for another way of asking.
+        if key.starts_with("eyJ") {
+            return Some("that is TMDB's read access token; paste the shorter one beside it, called API Key".into());
+        }
+        let r = self.http.get(format!("{}/configuration", self.tmdb_base)).query(&[("api_key", key)]).timeout(std::time::Duration::from_secs(10)).send().await.ok()?;
+        (r.status().as_u16() == 401).then(|| "TMDB does not know that key; check it was copied whole".into())
+    }
+
     fn movie_from(&self, m: &Value) -> Title {
         let date = s(m, "release_date");
         let mut t = Title {

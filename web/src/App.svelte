@@ -34,6 +34,19 @@
 
   onMount(boot);
 
+  async function claim(e: Event) {
+    e.preventDefault();
+    loginError = '';
+    try {
+      await api.post('/claim', { name, password });
+      password = '';
+      await boot();
+      go('home');
+    } catch (err: any) {
+      loginError = err.message;
+    }
+  }
+
   async function signIn(e: Event) {
     e.preventDefault();
     loginError = '';
@@ -70,7 +83,21 @@
 
 <svelte:window onkeydown={onKey} />
 
-{#if app.signedOut}
+{#if app.signedOut && app.unclaimed}
+  <main class="signin">
+    <form class="card" onsubmit={claim}>
+      <div class="brand"><span class="mark"></span>Spool</div>
+      <div>
+        <h1>Welcome. Who runs this Spool?</h1>
+        <p class="muted">A name and a password for you. Nobody else can change anything without them, and the players on your television sign in with the same ones.</p>
+      </div>
+      <label class="field">Name<input class="input" bind:value={name} autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40" required /></label>
+      <label class="field">Password<input class="input" type="password" bind:value={password} autocomplete="new-password" minlength="8" required /><span class="hint">Eight letters or more. You can add other people later.</span></label>
+      {#if loginError}<p class="error" role="alert">{loginError}</p>{/if}
+      <button class="btn primary" type="submit" disabled={!name.trim() || password.length < 8}>Start</button>
+    </form>
+  </main>
+{:else if app.signedOut}
   <main class="signin">
     <form class="card" onsubmit={signIn}>
       <div class="brand"><span class="mark"></span>Spool</div>
@@ -280,6 +307,16 @@
   }
   .signin .brand {
     padding: 0;
+  }
+  .signin .btn {
+    justify-content: center;
+  }
+  .signin h1 {
+    margin: 0 0 8px;
+    font: 600 24px/1.2 var(--serif);
+  }
+  .signin p {
+    margin: 0;
   }
   .error {
     color: var(--bad);

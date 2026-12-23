@@ -84,6 +84,14 @@ impl General {
         self.locations.iter_mut().find(|l| l.id == 0).expect("just made")
     }
 
+    /// Whether a name, as a browser gives it, is one of those set for Spool to answer to.
+    pub fn answers_to(&self, host: &str) -> bool {
+        let more = std::env::var("SPOOL_HOSTS").unwrap_or_default();
+        let bare = |h: &str| h.trim().trim_start_matches("https://").trim_start_matches("http://").split(['/', ':']).next().unwrap_or("").trim_end_matches('.').to_ascii_lowercase();
+        let host = bare(host);
+        !host.is_empty() && self.hosts.split([',', ' ']).chain(more.split([',', ' '])).any(|h| bare(h) == host)
+    }
+
     /// Whether Plex is to be used: it is turned on, and there is an address and a token for it.
     pub fn plex_ready(&self) -> bool {
         self.plex_on && !self.plex_url.is_empty() && !self.plex_token.is_empty()
@@ -147,6 +155,10 @@ pub struct General {
     /// The public address shared videos are reached at, such as "https://v.example.com": a
     /// tunnel's, carried to the door for them (see [`crate::shares`]). Empty shares nothing.
     pub share_address: String,
+    /// Names of its own Spool is also reached by, such as "spool.example.com" behind a
+    /// reverse proxy: a list with commas. Its address and its names on this network always
+    /// work. `SPOOL_HOSTS` adds to them.
+    pub hosts: String,
     /// Spool stops starting downloads when the downloads disk would drop below this many
     /// gigabytes free once the download has finished.
     pub min_free_gb: u32,
@@ -191,6 +203,7 @@ impl Default for General {
             opensubtitles_password: String::new(),
             players_enabled: false,
             share_address: String::new(),
+            hosts: String::new(),
             min_free_gb: 20,
             default_movie_profile: 0,
             default_series_profile: 0,
@@ -216,6 +229,9 @@ pub struct Access {
     pub mcp_read_key: String,
     /// Signs the tickets that let a player on this device play one file. Made at first start.
     pub ticket_key: String,
+    /// Used by whoever can reach it, with no one signed in: for a demonstration and for
+    /// tests. Otherwise a Spool nobody has a password for answers only to being given one.
+    pub open: bool,
 }
 
 #[derive(Clone)]
@@ -364,6 +380,14 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn spool_answers_to_the_names_it_is_given_and_no_others() {
+        let g = General { hosts: "https://spool.example.com/, media.example.org".into(), ..Default::default() };
+        assert!(g.answers_to("spool.example.com") && g.answers_to("SPOOL.example.com:443") && g.answers_to("media.example.org"));
+        assert!(!g.answers_to("example.com") && !g.answers_to("evil.spool.example.com") && !g.answers_to(""));
+        assert!(!General::default().answers_to("spool.example.com"));
+    }
 
     #[test]
     fn passwords_are_hashed_and_still_verify() {

@@ -18,9 +18,9 @@ There are three ways in. None of them moves, renames or deletes anything.
 | --- | --- | --- |
 | Radarr and Sonarr | `spool migrate` | Copies their catalog, profiles, indexers and Usenet servers. Titles keep the monitoring they had. See [Getting started](getting-started.md#coming-from-radarr-sonarr-and-sabnzbd). |
 | Plex | Activity, Upkeep, **Track in Spool** | Adds a title Plex has, unmonitored, pointing at the folder Plex plays it from. See [Beside Plex](plex.md). |
-| Folders and nothing else | Settings, Storage, **Look for films and shows** on a location | Reads each folder's name and any notes inside it, and offers what it recognised for you to add. See [A library in more than one place](locations.md). |
+| Folders and nothing else | Settings, Storage, **Look for films and shows** on the main folders or a location | Reads each folder's name and any notes inside it, and offers what it recognised for you to add. See [A library in more than one place](locations.md). |
 
-The third way works on further locations, not on the main folders. If your only library is a set of plain folders, give Spool an empty main folder for new titles and add the existing library as a location.
+The third way works on the main folders and on further locations alike. Films are recognised only once a TMDB key is set.
 
 ## What Spool changes, and when
 

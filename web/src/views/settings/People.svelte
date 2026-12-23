@@ -50,6 +50,9 @@
   async function saveSharing() {
     await saveSettings({ share_address: general.share_address.trim().replace(/\/+$/, '') });
   }
+  async function saveHosts() {
+    await saveSettings({ hosts: general.hosts.trim() });
+  }
   async function add() {
     if ((await act(() => api.post('/accounts', fresh), `${fresh.name.trim()} can sign in now`)) === undefined) return;
     fresh = { name: '', password: '' };
@@ -113,6 +116,15 @@
       <p class="muted">A channel's video, or a clip, can be given a link that plays it for anyone on the internet, without signing in, until it is no longer shared. Spool serves shared videos alone, from a door of their own on port <code>7980</code> that only this machine can reach; a tunnel, such as Cloudflare's, carries a public address to it. Nothing else of Spool can be reached that way.</p>
       <label>Public address <input class="input" placeholder="https://v.example.com" bind:value={general.share_address} /></label>
       <p class="faint small">Empty, nothing is shared. What is shared is listed under Shared.</p>
+      <div><button class="btn primary" type="submit">Save</button></div>
+    </fieldset>
+  </form>
+
+  <form class="stack form" onsubmit={(e) => { e.preventDefault(); saveHosts(); }}>
+    <fieldset class="card">
+      <legend>Names Spool answers to</legend>
+      <p class="muted">Its address and its names on this network always work. Behind a reverse proxy, or at a name of your own, give the name here; any other is refused, so that no web page can pass itself off as Spool.</p>
+      <label class="field">Other names<input class="input mono" placeholder="spool.example.com" bind:value={general.hosts} autocomplete="off" autocapitalize="none" /></label>
       <div><button class="btn primary" type="submit">Save</button></div>
     </fieldset>
   </form>
@@ -182,7 +194,7 @@
       <div class="place">
         <div class="cols">
           <label class="field">Name<input class="input" bind:value={fresh.name} autocomplete="off" placeholder="Someone new" /></label>
-          <label class="field">Password<input class="input" type="password" bind:value={fresh.password} autocomplete="new-password" /><span class="hint">Without one, anyone who can reach Spool and knows the name can sign in as them. Once anyone has a password, Spool asks everyone who they are.</span></label>
+          <label class="field">Password<input class="input" type="password" bind:value={fresh.password} autocomplete="new-password" /><span class="hint">Without one, anyone on this network who knows the name can sign in as them.</span></label>
         </div>
         <div><button class="btn" type="button" disabled={!fresh.name.trim()} onclick={add}>Add this person</button></div>
       </div>

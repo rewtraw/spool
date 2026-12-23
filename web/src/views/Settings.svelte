@@ -11,6 +11,19 @@
 
   const tabs = [['storage', 'Storage'], ['preferences', 'Preferences'], ['connections', 'Connections'], ['people', 'People']];
   const tab = $derived(tabs.some(([id]) => id === route.arg) ? route.arg : 'storage');
+
+  // A link may name the card it means: #/settings/connections?at=indexers.
+  $effect(() => {
+    const at = route.query.get('at');
+    if (!at || !tab) return;
+    let tries = 0;
+    const find = setInterval(() => {
+      const card = document.getElementById(at);
+      if (card) card.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      if (card || ++tries > 20) clearInterval(find);
+    }, 100);
+    return () => clearInterval(find);
+  });
 </script>
 
 <div class="panes">

@@ -335,6 +335,27 @@ pub async fn read_at_most(mut resp: reqwest::Response, most: usize) -> std::resu
 }
 
 impl App {
+    /// Give a Spool with no quality profiles the ones a new one starts with.
+    pub fn first_profiles(&self) -> anyhow::Result<()> {
+        if !self.db.profiles()?.is_empty() {
+            return Ok(());
+        }
+        let mut usual = vec![];
+        for kind in ["movie", "tv"] {
+            for (n, mut p) in spool_core::profile::QualityProfile::starters(kind).into_iter().enumerate() {
+                let id = self.db.save_profile(&mut p)?;
+                if n == 0 {
+                    usual.push(id);
+                }
+            }
+        }
+        self.settings.update(|g| {
+            (g.default_movie_profile, g.default_series_profile) = (usual[0], usual[1]);
+            Ok(())
+        })?;
+        Ok(())
+    }
+
     /// The client to fetch an indexer's NZB link with. An indexer on this network, such as a
     /// local aggregator, hands out links on this network; one out on the internet does not.
     /// A release's download link as fetched: with its indexer's key, kept out of what is stored.
@@ -806,6 +827,41 @@ pub fn disk_needed<const N: usize>(folders: [&str; N], known: &str) -> String {
     }
 }
 
+/// Whether Spool runs in a container, where a folder that was not shared with it is only the
+/// container's own, and goes when the container does.
+fn in_a_container() -> bool {
+    Path::new("/.dockerenv").exists() || Path::new("/run/.containerenv").exists()
+}
+
+/// Why a folder cannot be used for the library or for downloads, in words for whoever typed
+/// it; None when it can. One not there yet is judged by the folder it would be made in.
+pub fn folder_problem(folder: &str) -> Option<String> {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::MetadataExt;
+    let dir = Path::new(folder);
+    if dir.exists() && !dir.is_dir() {
+        return Some(format!("{folder} is a file, not a folder"));
+    }
+    let at = if dir.is_dir() { dir } else { dir.parent().filter(|p| p.is_dir()).unwrap_or(Path::new("")) };
+    let boxed = in_a_container();
+    if at.as_os_str().is_empty() {
+        let hint = if boxed { "check the folder is shared with the container (a volume) and give its path inside it" } else { "check the path, and that its disk is connected" };
+        return Some(format!("{folder} is not there: {hint}"));
+    }
+    let dev = |p: &Path| std::fs::metadata(p).map(|m| m.dev()).ok();
+    if boxed && dev(at) == dev(Path::new("/")) {
+        return Some(format!("{folder} is inside the container and would be lost with it: share the folder with the container as a volume, and give its path there"));
+    }
+    let name = std::ffi::CString::new(at.as_os_str().as_bytes()).ok()?;
+    // SAFETY: access only reads the path it is given.
+    if unsafe { libc::access(name.as_ptr(), libc::W_OK | libc::X_OK) } != 0 {
+        // SAFETY: these take nothing and cannot fail.
+        let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
+        return Some(format!("Spool may not write in {}: it runs as user {uid}, group {gid}, who must be allowed to", at.display()));
+    }
+    None
+}
+
 pub fn is_mount_point(p: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     let (Ok(me), Some(parent)) = (std::fs::metadata(p), p.parent()) else { return false };
@@ -833,6 +889,17 @@ pub fn engine_config(settings: &Settings, data_dir: &Path) -> EngineConfig {
 #[cfg(test)]
 mod disk_tests {
     use super::*;
+
+    #[test]
+    fn a_folder_that_cannot_be_used_says_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |rel: &str| dir.path().join(rel).to_string_lossy().to_string();
+        assert_eq!(folder_problem(&at("")), None);
+        assert_eq!(folder_problem(&at("Movies")), None, "one that can be made is fine");
+        assert!(folder_problem(&at("no/such")).unwrap().contains("is not there"));
+        std::fs::write(at("film.mkv"), b"x").unwrap();
+        assert!(folder_problem(&at("film.mkv")).unwrap().contains("is a file"));
+    }
 
     #[test]
     fn the_disk_a_library_needs_is_worked_out_from_its_folders() {

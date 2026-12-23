@@ -46,6 +46,10 @@ pub async fn seed(app: &App, root: &Path) -> Result<usize> {
         {"id": 2, "name": "Vault", "movie_root": at("Vault/Films"), "manage": false},
     ]);
     app.settings.set_general(&serde_json::from_value(g)?)?;
+    // Nothing here is anyone's, so it is looked at without signing in.
+    let mut access = app.settings.access();
+    access.open = true;
+    app.settings.set_access(&access)?;
     let profile = |kind: &str| app.db.profiles().ok().and_then(|p| p.into_iter().find(|p| p.kind == kind)).map(|p| p.id).unwrap_or(0);
 
     for (i, (title, year, minutes, place, megabytes)) in FILMS.iter().enumerate() {

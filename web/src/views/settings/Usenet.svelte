@@ -29,7 +29,7 @@
   }
 </script>
 
-<fieldset class="card">
+<fieldset class="card" id="usenet">
   <legend>Usenet</legend>
   {#each servers as s, i}
     <div class="place">

@@ -106,7 +106,7 @@
     <aside class="side">
       <details open>
         <summary>Guides</summary>
-        <nav class="inner" aria-label="Guides"><a class="home" href="./">All guides</a><p>Start here</p><a class="on" aria-current="page" href="getting-started.html">Getting started</a><a class="sub" href="#install-it">Install it</a><a class="sub" href="#the-first-settings">The first settings</a><a class="sub" href="#pausing-it">Pausing it</a><a class="sub" href="#coming-from-radarr-sonarr-and-sabnzbd">Coming from Radarr, Sonarr and SABnzbd</a><a class="sub" href="#running-it-as-a-service">Running it as a service</a><a class="sub" href="#the-command-line">The command line</a><a class="sub" href="#where-spool-keeps-its-data">Where Spool keeps its data</a><a class="sub" href="#next">Next</a><a href="your-library.html">Your library</a><p>Using it</p><a href="locations.html">More than one place</a><a href="helper.html">A helper on the NAS</a><a href="players.html">On a television</a><a href="plex.html">Beside Plex</a><a href="collections.html">Collections and anime</a><a href="compact.html">Compact versions</a><a href="videos.html">Videos and lists</a><a href="soulseek.html">Soulseek</a><a href="clips.html">Clips</a><a href="local-files.html">Files it recognises</a><a href="assistants.html">AI assistants</a><p>Reference</p><a href="api.html">The HTTP API</a><a href="architecture.html">How it is put together</a><a href="ideas.html">Ideas</a></nav>
+        <nav class="inner" aria-label="Guides"><a class="home" href="./">All guides</a><p>Start here</p><a class="on" aria-current="page" href="getting-started.html">Getting started</a><a class="sub" href="#install-it">Install it</a><a class="sub" href="#the-first-settings">The first settings</a><a class="sub" href="#reaching-it-by-a-name-of-its-own">Reaching it by a name of its own</a><a class="sub" href="#pausing-it">Pausing it</a><a class="sub" href="#coming-from-radarr-sonarr-and-sabnzbd">Coming from Radarr, Sonarr and SABnzbd</a><a class="sub" href="#running-it-as-a-service">Running it as a service</a><a class="sub" href="#the-command-line">The command line</a><a class="sub" href="#where-spool-keeps-its-data">Where Spool keeps its data</a><a class="sub" href="#next">Next</a><a href="your-library.html">Your library</a><p>Using it</p><a href="locations.html">More than one place</a><a href="helper.html">A helper on the NAS</a><a href="players.html">On a television</a><a href="plex.html">Beside Plex</a><a href="collections.html">Collections and anime</a><a href="compact.html">Compact versions</a><a href="videos.html">Videos and lists</a><a href="soulseek.html">Soulseek</a><a href="clips.html">Clips</a><a href="local-files.html">Files it recognises</a><a href="assistants.html">AI assistants</a><p>Reference</p><a href="api.html">The HTTP API</a><a href="architecture.html">How it is put together</a><a href="ideas.html">Ideas</a></nav>
       </details>
     </aside>
     <article>
@@ -134,15 +134,16 @@ cargo run --release -p spool -- serve            # http://localhost:7979
 </code></pre>
 <p>Debian&#39;s and Ubuntu&#39;s <code>7zip</code> cannot open RAR archives. Spool unpacks the common uncompressed kind itself, so most posts are unaffected. For the rest, install 7-Zip from <a href="https://github.com/ip7z/7zip/releases">its own releases</a>, as the container image does.</p>
 <h2 id="the-first-settings"><a href="#the-first-settings">The first settings</a></h2>
-<p>Open the web app. Until Spool has what it needs, Home and Settings show <strong>Getting Spool ready</strong>, a short list in which each item links to where it is given:</p>
+<p>Open the web app. A new Spool first asks who runs it: a name, and a password of eight letters or more. Nothing else answers until that is done, so do it before anyone else can reach the address. Then, until Spool has what it needs, Home and Settings show <strong>Getting Spool ready</strong>, a short list in which each item links to where it is given:</p>
 <ol>
 <li><strong>Where the library is</strong>, under Settings, Storage. For a new library, give one folder and Spool makes Movies, TV Shows, Music, Audiobooks, Videos and Downloads inside it. For a library you already have, give its folders instead. If it is on a disk that can be unplugged, Spool works that out, and pauses while the disk is not there instead of writing somewhere else.</li>
 <li><strong>A Usenet provider</strong>, under Settings, Connections: its address and sign-in. Test signs in and says what it found.</li>
 <li><strong>An indexer</strong>, in the same place: a Newznab indexer&#39;s address and API key.</li>
 <li><strong>A TMDB key</strong>, in the same place, free from <a href="https://www.themoviedb.org/settings/api">themoviedb.org</a>. Films are looked up with it; series come from TVmaze, which needs none.</li>
-<li><strong>Someone to sign in as</strong>, under Settings, People, optional: once anyone has a password the app asks who you are, which matters as soon as anyone else can reach the address.</li>
 </ol>
-<p>Everything else has a sensible value already. Settings has four tabs:</p>
+<p>A folder that is not there, or that Spool may not write in, is refused with the reason. In a container, so is one that was never shared with it, since what was filed there would be lost with the container.</p>
+<p>Everything else has a sensible value already. New titles are fetched under a quality profile called <strong>Balanced</strong>, 1080p at a moderate size. <strong>Save space</strong> and <strong>Best picture</strong>, which takes 4K, are there too, and all three can be changed under Settings, Preferences.</p>
+<p>Settings has four tabs:</p>
 <div class="scroll"><table>
 <thead>
 <tr>
@@ -168,6 +169,8 @@ cargo run --release -p spool -- serve            # http://localhost:7979
 </tr>
 </tbody></table></div>
 <p>What Spool does by itself, with a button to do each now, is under Activity, Upkeep, beside how the library stands with Plex, the music folders and the book index. What is using the disks, and compact versions to make, are under Activity, Space.</p>
+<h2 id="reaching-it-by-a-name-of-its-own"><a href="#reaching-it-by-a-name-of-its-own">Reaching it by a name of its own</a></h2>
+<p>Spool answers to its address and to its names on the local network. Behind a reverse proxy, or at a name such as <code>spool.example.com</code>, give it the name under Settings, People, <strong>Names Spool answers to</strong>, or set <code>SPOOL_HOSTS</code> where it runs (a list with commas). Any other name is refused, which stops a web page elsewhere from passing itself off as Spool. An account with no password cannot sign in to the web app that way.</p>
 <h2 id="pausing-it"><a href="#pausing-it">Pausing it</a></h2>
 <p><strong>Pause</strong>, at the top of Activity, stops Spool doing anything by itself: it still reads the indexer feeds and notes what it would download and why, but downloads nothing of its own accord, and downloads under way wait. What someone asks for while it is paused is put in line, to start when it is set going again. A pause lasts until <strong>Resume</strong>, through restarts. From the command line:</p>
 <pre><code class="language-sh">spool pause
