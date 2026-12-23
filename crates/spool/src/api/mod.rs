@@ -72,6 +72,11 @@ impl IntoResponse for ApiError {
 
 type R<T> = Result<Json<T>, ApiError>;
 
+/// What was asked for cannot be done as things stand, and why.
+fn refused(e: anyhow::Error) -> ApiError {
+    ApiError(StatusCode::CONFLICT, format!("{e:#}"))
+}
+
 fn not_found(what: &str) -> ApiError {
     ApiError(StatusCode::NOT_FOUND, format!("{what} not found"))
 }
@@ -532,6 +537,9 @@ fn api_routes() -> Router<App> {
         .route("/api/titles/{id}/free", post(free_title))
         .route("/api/recycle", get(recycle_info))
         .route("/api/recycle/empty", post(recycle_empty))
+        .route("/api/recycled", get(recycled))
+        .route("/api/recycled/{batch}/restore", post(recycled_restore))
+        .route("/api/losses/accept", post(losses_accept))
         .route("/api/archive", get(archive_list))
         .route("/api/archive/{id}", delete(archive_delete))
         .route("/api/archive/{id}/check", post(archive_check))

@@ -988,6 +988,10 @@ impl App {
         if compact.base.is_some() {
             bail!("the compact version is kept on another location than the original, which stays where it is");
         }
+        // Asked before anything is changed: the original goes last.
+        if let Some(why) = self.protected(&title).or_else(|| self.title_locked(&title)) {
+            bail!(why);
+        }
         if let Some(original) = self.db.file(original_id)? {
             if original.base.is_some() {
                 bail!("the original is a copy on another location, where Spool changes nothing");

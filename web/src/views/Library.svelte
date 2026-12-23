@@ -2,7 +2,7 @@
   // Everything Spool keeps, in one place: films and series, the albums in the music folders
   // and those wanted, and books. "Everything" is all of them together; each kind can be
   // looked at on its own, and films and series further as movies, series or anime.
-  import { app, go, act, toast, loadTitles, route } from '../lib/state.svelte';
+  import { app, go, act, toast, loadTitles, route, deleted, deleteMany } from '../lib/state.svelte';
   import { api } from '../lib/api';
   import type { Book, Collection, Title } from '../lib/api';
   import { bytes } from '../lib/format';
@@ -335,18 +335,24 @@
     if (!r) return;
     toast(done ? done(r) : `Done for ${many(r.done ?? ids.length)}`);
     await loadTitles();
-    if (action === 'remove' || action === 'free') stopSelecting();
+  }
+  async function bulkDelete(action: 'free' | 'remove', extra: Record<string, unknown>, said: (r: any) => string) {
+    const r = await deleteMany(chosen.map((t) => t.id), action, extra);
+    if (!r) return;
+    deleted(said(r), r);
+    await loadTitles();
+    stopSelecting();
   }
   function bulkFree() {
     const withFiles = chosen.filter((t) => t.size > 0).length;
     if (!withFiles) return toast('None of these have files on disk');
     if (!confirm(`Delete the files of ${many(withFiles)} (${bytes(chosenBytes)})? They stay in the library, unmonitored, so Spool does not fetch them again.`)) return;
-    bulk('free', {}, (r) => `Deleted the files of ${many(r.done)}, ${bytes(r.bytes)}`);
+    bulkDelete('free', {}, (r) => `Deleted the files of ${many(r.done)}, ${bytes(r.bytes)}`);
   }
   function bulkRemove(deleteFiles: boolean) {
     const n = chosen.length;
     if (!confirm(deleteFiles ? `Remove ${many(n)} from the library and delete their files (${bytes(chosenBytes)})?` : `Remove ${many(n)} from the library? Their files stay on disk.`)) return;
-    bulk('remove', { delete_files: deleteFiles }, (r) => `Removed ${many(r.done)}`);
+    bulkDelete('remove', { delete_files: deleteFiles }, (r) => `Removed ${many(r.done)}`);
   }
   function bulkSetProfile() {
     if (!bulkProfile) return;
@@ -522,6 +528,7 @@
     {#if chosen.length}
       <button class="btn small" onclick={() => bulk('monitor', {}, (r) => `Monitoring ${many(r.done)}`)}>Monitor</button>
       <button class="btn small" onclick={() => bulk('unmonitor', {}, (r) => `Stopped monitoring ${many(r.done)}`)}>Stop monitoring</button>
+      <button class="btn small" title="Their files cannot be deleted or replaced until this is taken off" onclick={() => bulk('protect', {}, (r) => `Protected ${many(r.done)}`)}>Protect</button>
       <select class="input small-select" bind:value={bulkProfile} onchange={bulkSetProfile} aria-label="Change profile">
         <option value="">Change profile…</option>
         {#each app.profiles as p}<option value={p.id}>{p.name} ({p.kind === 'movie' ? 'movies' : 'series'})</option>{/each}

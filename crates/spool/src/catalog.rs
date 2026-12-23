@@ -24,6 +24,12 @@ pub struct ScanReport {
     /// Episode files found filed as another episode than the one their release named by
     /// title, and filed again as that one.
     pub refiled: usize,
+    /// Set while everything is looked through: a title with files gone is put in `held`, with
+    /// how many, and nothing of it is changed yet.
+    #[serde(skip)]
+    pub hold: bool,
+    #[serde(skip)]
+    pub held: Vec<(i64, String, usize)>,
 }
 
 /// A path without its extension, and the extension with its dot.
@@ -330,6 +336,9 @@ impl App {
         let places = self.placement();
         if places.online(&title) {
             self.scan_folder(&title, None, report).await?;
+            if report.held.last().is_some_and(|h| h.0 == id) {
+                return Ok(());
+            }
             // Filing again that cannot be finished now is tried again next time; it does not
             // stop the folder being looked through.
             if title.kind == Kind::Series && title.channel.is_none() {
@@ -344,6 +353,9 @@ impl App {
         }
         for folder in title.also.iter().filter(|f| places.online_at(f)) {
             self.scan_folder(&title, Some(folder), report).await?;
+            if report.held.last().is_some_and(|h| h.0 == id) {
+                return Ok(());
+            }
         }
         Ok(())
     }
@@ -367,6 +379,15 @@ impl App {
             let (app, at) = (self.clone(), root.to_string_lossy().to_string());
             if let Err(why) = tokio::task::spawn_blocking(move || app.folder_there(&at)).await? {
                 bail!("{why}. Nothing was taken to be missing");
+            }
+            // In a look through everything, nothing is taken off the record until it is known
+            // how much would be. As many new files as are missing were renamed.
+            if report.hold {
+                let gone = known.iter().filter(|f| !on_disk.iter().any(|v| v.rel == f.rel_path) && !local.extras.iter().any(|e| e.rel_path == f.rel_path)).count();
+                let fresh = on_disk.iter().filter(|v| !known.iter().any(|f| f.rel_path == v.rel)).count();
+                report.files_found -= on_disk.len();
+                report.held.push((id, title.title.clone(), gone.saturating_sub(fresh)));
+                return Ok(());
             }
         }
 
@@ -569,7 +590,7 @@ impl App {
     }
 
     pub async fn scan_all(&self) -> Result<ScanReport> {
-        let mut report = ScanReport::default();
+        let mut report = ScanReport { hold: true, ..Default::default() };
         if self.placement().0.iter().all(|(_, online)| !online) {
             bail!("the media volume is not mounted");
         }
@@ -579,6 +600,28 @@ impl App {
                 report.put_off.push(t.title.clone());
             }
         }
+        report.hold = false;
+        let held = std::mem::take(&mut report.held);
+        let lost: Vec<&(i64, String, usize)> = held.iter().filter(|h| h.2 > 0).collect();
+        let files: usize = lost.iter().map(|h| h.2).sum();
+        // A folder emptied by mistake, or a disk that is failing, takes many at once. They are
+        // left on record, so that nothing is fetched again, until someone says they are gone.
+        let losses = App::is_a_loss(files, lost.len()).then(|| crate::recycled::Losses { at: now(), files, titles: lost.iter().map(|h| (h.0, h.1.clone())).collect() });
+        if let Some(l) = &losses {
+            tracing::warn!("{}", l.say());
+        }
+        for (id, name, n) in &held {
+            if losses.is_some() && *n > 0 {
+                report.put_off.push(name.clone());
+                continue;
+            }
+            report.titles -= 1;
+            if let Err(e) = self.scan_title(*id, &mut report).await {
+                tracing::warn!(title = %name, error = %format!("{e:#}"), "its folder could not be looked through; nothing is concluded about it");
+                report.put_off.push(name.clone());
+            }
+        }
+        self.note_losses(losses)?;
         self.emit(Event::Title { id: 0 });
         Ok(report)
     }

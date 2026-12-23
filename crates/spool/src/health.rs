@@ -383,6 +383,10 @@ impl App {
     fn look_around(&self, out: &mut Vec<Check>) {
         let g = self.settings.general();
         let (state, line) = if g.players_enabled { (State::Good, "On, at the address Spool itself is opened at.") } else { (State::Off, "Turned off.") };
+        if let Some(l) = self.losses() {
+            let ask = Fix::Ask { label: "They are gone", path: "/losses/accept".into(), question: format!("Forget the {} files that were not found?\n\nIf their disk is failing or was emptied by mistake, get them back first: Spool finds them again by itself. Say yes only if you mean them to be gone. What is monitored of them is then looked for again.", l.files) };
+            out.push(check("losses", LIBRARY, "Files that have gone", State::Bad, format!("{}.", l.say()), Some(ask)));
+        }
         out.push(check("players", AROUND, "Players on televisions and phones", state, line, None));
 
         // One made before a password was asked of everyone who runs Spool.

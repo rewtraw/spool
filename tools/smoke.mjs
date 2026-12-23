@@ -133,6 +133,7 @@ const pages = [
   ['clips', '#/clips', ['Clips', 'Make a clip', 'Find'], true],
   ['shared', '#/shared', ['Shared'], true],
   ['archive', '#/archive', ['Archive'], true],
+  ['activity-deleted', '#/activity/deleted', ['Recently deleted', 'waits here for a week'], true],
   ['activity-space', '#/activity/space', ['Free', 'Compact versions'], true],
   ['activity-upkeep', '#/activity/upkeep', ['Read indexer feeds', 'Back up and tidy'], true],
   ['settings-storage', '#/settings/storage', ['This machine', 'Add a location', 'Keep free'], false],

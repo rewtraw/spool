@@ -771,6 +771,22 @@ const MIGRATIONS: &[&str] = &[
         data TEXT NOT NULL
     );
     "#,
+    r#"
+    -- What was deleted or replaced and can be put back. See recycled.rs.
+    CREATE TABLE recycled (
+        id INTEGER PRIMARY KEY,
+        batch INTEGER NOT NULL,
+        ts INTEGER NOT NULL,
+        why TEXT NOT NULL,
+        title_id INTEGER,
+        name TEXT NOT NULL,
+        kept TEXT NOT NULL,
+        size INTEGER NOT NULL DEFAULT 0,
+        monitored INTEGER NOT NULL DEFAULT 0,
+        data TEXT NOT NULL
+    );
+    CREATE INDEX recycled_batch ON recycled(batch);
+    "#,
 ];
 
 impl Db {

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api } from '../lib/api';
-  import { act, toast } from '../lib/state.svelte';
+  import { act, toast, deleted } from '../lib/state.svelte';
 
   // The subtitles of one video file: what is inside it, what sits beside it, and finding more.
   let { fileId }: { fileId: number } = $props();
@@ -44,7 +44,8 @@
   }
   async function remove(s: any) {
     if (!confirm(`Delete the ${name(s.language)} subtitle file?`)) return;
-    await act(() => api.del(`/files/${fileId}/subtitles`, { rel_path: s.rel_path }));
+    const r = await act(() => api.del<any>(`/files/${fileId}/subtitles`, { rel_path: s.rel_path }));
+    if (r) deleted('Subtitles deleted', r, load);
     load();
   }
   async function find() {

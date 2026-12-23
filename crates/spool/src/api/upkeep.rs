@@ -144,19 +144,29 @@ pub(super) async fn space(State(app): State<App>) -> R<Value> {
 /// Delete a title's files to make room and stop monitoring it, so Spool does not fetch it again.
 /// The title and its saved releases stay.
 pub(super) async fn free_title(State(app): State<App>, Path(id): Path<i64>) -> R<Value> {
-    let mut t = app.db.title(id)?.ok_or_else(|| not_found("title"))?;
-    for a in app.db.title_acquisitions(id)?.into_iter().filter(|a| a.state.is_active()) {
-        app.cancel_acquisition(a.id, false).await?;
+    let t = app.db.title(id)?.ok_or_else(|| not_found("title"))?;
+    let batch = crate::recycled::new_batch();
+    let (files, bytes) = app.free_title(id, batch).await.map_err(refused)?;
+    Ok(Json(json!({"title": t.title, "files": files, "bytes": bytes, "recycled": true, "undo": batch})))
+}
+
+/// What was deleted or replaced lately and can be put back.
+pub(super) async fn recycled(State(app): State<App>) -> R<Value> {
+    Ok(Json(json!(tokio::task::spawn_blocking(move || app.recently_deleted()).await??)))
+}
+
+/// Put back what went together.
+pub(super) async fn recycled_restore(State(app): State<App>, Path(batch): Path<i64>) -> R<Value> {
+    let r = tokio::task::spawn_blocking(move || app.restore_batch(batch)).await?.map_err(refused)?;
+    if r.restored == 0 {
+        return Err(ApiError(StatusCode::CONFLICT, r.problems.join(". ")));
     }
-    let files: Vec<MediaFile> = app.db.files(id)?.into_iter().filter(|f| f.base.is_none()).collect();
-    let bytes: u64 = files.iter().map(|f| f.size).sum();
-    for f in &files {
-        app.delete_file(f.id)?;
-    }
-    t.monitored = false;
-    app.db.save_title(&mut t)?;
-    app.emit(Event::Title { id });
-    Ok(Json(json!({"title": t.title, "files": files.len(), "bytes": bytes, "recycled": true})))
+    Ok(Json(json!(r)))
+}
+
+/// The files found gone all at once are gone: forget them.
+pub(super) async fn losses_accept(State(app): State<App>) -> R<Value> {
+    Ok(Json(json!(app.accept_losses().await?)))
 }
 
 pub(super) async fn recycle_info(State(app): State<App>) -> Json<Value> {

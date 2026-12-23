@@ -682,16 +682,23 @@ impl App {
         carried
     }
 
-    /// Remove a subtitle file and forget it.
-    pub fn delete_sidecar(&self, file_id: i64, rel_path: &str) -> Result<()> {
+    /// Move a subtitle file to the recycle folder and forget it.
+    pub fn delete_sidecar(&self, file_id: i64, rel_path: &str, batch: i64) -> Result<()> {
         let (mut file, title) = self.file_and_title(file_id)?;
         if !file.subtitles.iter().any(|s| s.rel_path == rel_path) {
             bail!("no such subtitle file");
         }
-        if let Some(why) = self.title_locked(&title) {
+        if let Some(why) = self.protected(&title).or_else(|| self.title_locked(&title)) {
             bail!(why);
         }
-        let _ = std::fs::remove_file(Path::new(&title.path).join(rel_path));
+        let at = Path::new(&title.path).join(rel_path);
+        if let Some(subtitle) = file.subtitles.iter().find(|s| s.rel_path == rel_path).filter(|_| at.exists()).cloned() {
+            let size = std::fs::metadata(&at).map_or(0, |m| m.len());
+            let kept = self.recycle_path(&title, &at);
+            self.file_move(&at, &kept)?;
+            let what = crate::recycled::What::Subtitle { subtitle, video: file.rel_path.clone() };
+            self.db.gone_add(&crate::recycled::Gone { id: 0, batch, ts: now(), why: "deleted".into(), title_id: Some(title.id), name: format!("A subtitle of {}", title.title), kept: kept.to_string_lossy().into(), size, monitored: false, what })?;
+        }
         file.subtitles.retain(|s| s.rel_path != rel_path);
         self.save_file_data(&file)
     }
@@ -1012,7 +1019,11 @@ impl App {
                 Verdict::Unsure if c.hash_match => return Ok(Some(side)),
                 _ => {
                     tracing::info!(title = %title.title, release = %c.release, verdict = ?report.verdict, "subtitles did not fit; trying the next");
-                    self.delete_sidecar(file_id, &side.rel_path)?;
+                    // Fetched a moment ago and no use: not worth keeping, nor anything to undo.
+                    let (mut file, title) = self.file_and_title(file_id)?;
+                    let _ = std::fs::remove_file(Path::new(&title.path).join(&side.rel_path));
+                    file.subtitles.retain(|s| s.rel_path != side.rel_path);
+                    self.save_file_data(&file)?;
                 }
             }
         }

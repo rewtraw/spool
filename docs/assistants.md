@@ -33,8 +33,8 @@ The same settings can make a second, read-only key. A session using it can use t
 | The archive | `archive`, `check_availability` |
 | Subtitles | `subtitles`, `find_subtitles`, `check_subtitles` |
 | Plex | `plex_report`, `plex_sync`, `plex_track` |
-| Housekeeping | `run_task`, `empty_recycle` |
-| Deleting files | `delete_file`, `delete_title_files` |
+| Housekeeping | `run_task` |
+| Deleting files, and putting them back | `delete_file`, `delete_title_files`, `recently_deleted`, `restore_deleted` |
 
 `restart_check` says whether Spool can be restarted without interrupting a download being unpacked, an import, a move or someone playing; an assistant should ask it before restarting the service.
 
@@ -44,7 +44,9 @@ The same settings can make a second, read-only key. A session using it can use t
 
 ## Deleting needs a yes
 
-Any tool that deletes files refuses unless it is called with an explicit confirmation, and the tools tell the assistant to use it only when you asked for that deletion. Deleted files go to the [recycle folder](your-library.md#getting-something-back) like any others.
+Any tool that deletes files refuses unless it is called with an explicit confirmation, and the tools tell the assistant to use it only when you asked for that deletion. Deleted files go to the [recycle folder](your-library.md#getting-something-back) like any others, and an assistant can put them back.
+
+An assistant that misunderstands can only do so much. Assistants can delete or remove about ten titles a day between them, fewer in a small library; they cannot empty the recycle folder, and they cannot touch a title you have protected, nor take its protection off.
 
 ## Things to ask
 

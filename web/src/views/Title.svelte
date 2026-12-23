@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, type Decision, type Episode, type MediaFile, type Title, type Watched } from '../lib/api';
-  import { app, act, go, loadTitles, markWatched, toast } from '../lib/state.svelte';
+  import { app, act, go, loadTitles, markWatched, toast, deleted } from '../lib/state.svelte';
   import { age, ago, bytes, duration, fullDate, pct, qualityName, STATE_LABEL } from '../lib/format';
   import Subtitles from '../components/Subtitles.svelte';
   import Poster from '../components/Poster.svelte';
@@ -242,8 +242,9 @@
   }
 
   async function remove() {
-    const ok = await act(() => api.del(`/titles/${id}?delete_files=${deleteFiles}`), 'Removed from the library');
+    const ok = await act(() => api.del<any>(`/titles/${id}?delete_files=${deleteFiles}`));
     if (ok) {
+      deleted(`Removed ${ok.deleted}`, ok);
       await loadTitles();
       go('library');
     }
@@ -281,7 +282,8 @@
     }
     const keep = recycleDays > 0;
     if (!confirm(`${keep ? `Delete this file? It is kept for ${recycleDays} days before it is removed for good.` : 'Permanently delete this file?'}\n\n${f.rel_path}`)) return;
-    await act(() => api.del(`/files/${f.id}`), keep ? 'Deleted. Kept in the recycle folder for now.' : 'Deleted');
+    const r = await act(() => api.del<any>(`/files/${f.id}`));
+    if (r) deleted('File deleted', r, load);
     load();
   }
 
@@ -479,6 +481,7 @@
         {:else if app.manages}
         <div class="controls">
           <label class="check"><input type="checkbox" checked={t.monitored} onchange={(e) => patch({ monitored: e.currentTarget.checked })} /> Monitored</label>
+          <label class="check" title="Nobody and nothing can delete its files or replace them, upgrades and assistants included, until this is taken off"><input type="checkbox" checked={t.protected} onchange={(e) => patch({ protected: e.currentTarget.checked })} /> Protected</label>
           <select class="input auto" value={t.profile_id} onchange={(e) => patch({ profile_id: Number(e.currentTarget.value) })} aria-label="Quality profile">
             {#each app.profiles.filter((p) => p.kind === (t!.kind === 'movie' ? 'movie' : 'tv')) as p}<option value={p.id}>{p.name}</option>{/each}
             {#if !app.profiles.some((p) => p.id === t!.profile_id)}<option value={t.profile_id}>No profile</option>{/if}

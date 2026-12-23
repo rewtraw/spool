@@ -63,8 +63,8 @@ pub(super) struct RemoveBook {
 }
 
 pub(super) async fn delete_book(State(app): State<App>, Path(id): Path<i64>, Query(r): Query<RemoveBook>) -> R<Value> {
-    app.remove_book(id, r.delete_file)?;
-    Ok(Json(json!({"deleted": id})))
+    let undo = app.remove_book(id, r.delete_file)?;
+    Ok(Json(json!({"deleted": id, "undo": undo})))
 }
 
 #[derive(Deserialize)]

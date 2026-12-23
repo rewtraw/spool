@@ -25,6 +25,7 @@ Open port 7979 on that machine and make an account at once: until someone does, 
 - **Bringing a library over from Radarr and Sonarr,** from a card on Home. Nothing there or on the disk is changed.
 - **Playing.** Infuse and other players that speak to Jellyfin open the library. They use the same address as the web app. Each person has an account and their own watch history, and a page to ask for things from.
 - **Careful with disks that come and go.** A share that is not mounted, or a disk that is unplugged, is never taken for an empty library: nothing is written there or downloaded again until it is back.
+- **Hard to delete by accident.** Every deletion has an Undo, and a week to change your mind. Deleting many titles asks for their number, a title can be protected, assistants can only delete a few a day, and many files vanishing at once are asked about before they are forgotten.
 - **Health.** Everything Spool depends on, whether it works, and what puts it right.
 - **Also:** albums and audiobooks, followed channels and lists, subtitles checked against the sound, clips, compact versions, libraries on more than one machine, and an endpoint for AI assistants.
 

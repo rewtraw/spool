@@ -332,6 +332,9 @@ pub(super) async fn patch_title(State(app): State<App>, Path(id): Path<i64>, Jso
     if let Some(m) = b["monitored"].as_bool() {
         t.monitored = m;
     }
+    if let Some(p) = b["protected"].as_bool() {
+        t.protected = p;
+    }
     if let Some(p) = b["profile_id"].as_i64() {
         t.profile_id = p;
     }
@@ -348,18 +351,9 @@ pub(super) async fn patch_title(State(app): State<App>, Path(id): Path<i64>, Jso
 
 pub(super) async fn delete_title(State(app): State<App>, Path(id): Path<i64>, Query(q): Query<HashMap<String, String>>) -> R<Value> {
     let t = app.db.title(id)?.ok_or_else(|| not_found("title"))?;
-    for a in app.db.title_acquisitions(id)?.into_iter().filter(|a| a.state.is_active()) {
-        app.cancel_acquisition(a.id, false).await?;
-    }
-    if q.get("delete_files").map(|v| v == "true").unwrap_or(false) {
-        // Its own files. A copy kept on another location stays where it is.
-        for f in app.db.files(id)?.into_iter().filter(|f| f.base.is_none()) {
-            app.delete_file(f.id)?;
-        }
-    }
-    app.db.delete_title(id)?;
-    app.emit(Event::Title { id });
-    Ok(Json(json!({"deleted": t.title})))
+    let batch = crate::recycled::new_batch();
+    app.remove_title(id, q.get("delete_files").is_some_and(|v| v == "true"), batch).await.map_err(refused)?;
+    Ok(Json(json!({"deleted": t.title, "undo": batch})))
 }
 
 /// One action over many titles. Quick changes happen before the reply; searches and refreshes
@@ -392,29 +386,38 @@ pub(super) async fn bulk_titles(State(app): State<App>, Json(b): Json<Value>) ->
                 done += 1;
             }
         }
-        "free" | "remove" => {
-            let delete_files = action == "free" || b["delete_files"].as_bool().unwrap_or(false);
+        "protect" | "unprotect" => {
             for id in &ids {
                 let Some(mut t) = app.db.title(*id)? else { continue };
-                for a in app.db.title_acquisitions(*id)?.into_iter().filter(|a| a.state.is_active()) {
-                    app.cancel_acquisition(a.id, false).await?;
-                }
-                if delete_files {
-                    for f in app.db.files(*id)?.into_iter().filter(|f| f.base.is_none()) {
-                        bytes += f.size;
-                        app.delete_file(f.id)?;
-                    }
-                }
-                if action == "remove" {
-                    app.db.delete_title(*id)?;
-                } else {
-                    // Left monitored, Spool would only fetch it again.
-                    t.monitored = false;
-                    app.db.save_title(&mut t)?;
-                }
+                t.protected = action == "protect";
+                app.db.save_title(&mut t)?;
                 app.emit(Event::Title { id: *id });
                 done += 1;
             }
+        }
+        "free" | "remove" => {
+            let mut ids = ids.clone();
+            ids.sort();
+            ids.dedup();
+            // So many at once is done only by someone who has said how many.
+            if app.is_many(ids.len()) && b["count"].as_u64() != Some(ids.len() as u64) {
+                return Err(ApiError(StatusCode::PRECONDITION_REQUIRED, format!("that is {} titles at once. To go ahead, send their number as count", ids.len())));
+            }
+            let delete_files = action == "free" || b["delete_files"].as_bool().unwrap_or(false);
+            let batch = crate::recycled::new_batch();
+            let mut kept: Vec<String> = vec![];
+            for id in &ids {
+                let r = if action == "remove" { app.remove_title(*id, delete_files, batch).await } else { app.free_title(*id, batch).await };
+                match r {
+                    Ok((_, freed)) => (done, bytes) = (done + 1, bytes + freed),
+                    // One that cannot go does not keep the rest.
+                    Err(e) => kept.push(format!("{e:#}")),
+                }
+            }
+            if done == 0 {
+                return Err(ApiError(StatusCode::CONFLICT, kept.into_iter().next().unwrap_or_else(|| "none of these is in the library".into())));
+            }
+            return Ok(Json(json!({"done": done, "bytes": bytes, "undo": batch, "kept": kept})));
         }
         "search" | "smaller" | "refresh" => {
             let n = ids.len();

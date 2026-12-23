@@ -40,6 +40,7 @@ pub mod dialogue;
 pub mod embed;
 pub mod helper;
 pub mod relocate;
+pub mod recycled;
 pub mod remote;
 pub mod scheduler;
 pub mod serve;

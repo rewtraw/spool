@@ -166,7 +166,7 @@
 
 <div class="toasts" aria-live="polite">
   {#each app.toasts as t (t.id)}
-    <div class="toast" class:error={t.kind === 'error'}>{t.text}</div>
+    <div class="toast" class:error={t.kind === 'error'}>{t.text}{#if t.undo}<button onclick={t.undo}>Undo</button>{/if}</div>
   {/each}
 </div>
 
@@ -349,6 +349,18 @@
     color: var(--bg);
     font-size: 14px;
     box-shadow: var(--shadow);
+  }
+  .toast button {
+    margin-left: 12px;
+    padding: 4px 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-weight: 650;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
   }
   .toast.error {
     background: var(--bad);

@@ -109,6 +109,9 @@ pub struct Title {
     pub alt_years: Vec<u32>,
     #[serde(default = "yes")]
     pub monitored: bool,
+    /// Its files may not be deleted or replaced, by anyone or anything, until this is taken off.
+    #[serde(default)]
+    pub protected: bool,
     #[serde(default)]
     pub profile_id: i64,
     /// Absolute folder for this title on the media volume.
@@ -725,6 +728,7 @@ pub const HISTORY_KINDS: &[HistoryKind] = &[
     hk("upgraded", "Upgraded", "ok", false),
     hk("download_failed", "Download failed", "bad", false),
     hk("file_deleted", "File deleted", "", false),
+    hk("restored", "Put back", "ok", false),
     hk("file_missing", "File went missing", "bad", false),
     hk("adopted", "Brought in where it lay", "", false),
     hk("refiled", "Filed again by its episode", "", false),

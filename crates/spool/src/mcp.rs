@@ -273,7 +273,7 @@ const TOOLS: &[Tool] = &[
         name: "bulk_titles",
         read: false,
         destructive: true,
-        description: "Do one thing to many titles at once. Actions: monitor, unmonitor, set_profile (needs profile, a profile name; applied only to titles of that profile's kind), search (look for missing releases), find_smaller (look for smaller copies of files over the size target), refresh, delete_files (keeps the titles, unmonitored), remove (takes them out of the library; files stay unless delete_files is true). search, find_smaller and refresh run in the background one title at a time; see status for progress. Deleting files needs confirm=true.",
+        description: "Do one thing to many titles at once. Actions: monitor, unmonitor, set_profile (needs profile, a profile name; applied only to titles of that profile's kind), search (look for missing releases), find_smaller (look for smaller copies of files over the size target), refresh, delete_files (keeps the titles, unmonitored), remove (takes them out of the library; files stay unless delete_files is true). search, find_smaller and refresh run in the background one title at a time; see status for progress. Deleting files needs confirm=true. Assistants may delete or remove only a few titles a day (about ten); more is for a person to do in the web app.",
         schema: || obj(json!({"title_ids": {"type": "array", "items": {"type": "integer"}}, "action": {"type": "string", "enum": ["monitor", "unmonitor", "set_profile", "search", "find_smaller", "refresh", "delete_files", "remove"]}, "profile": {"type": "string"}, "delete_files": {"type": "boolean"}, "confirm": {"type": "boolean"}}), &["title_ids", "action"]),
     },
     Tool {
@@ -298,7 +298,7 @@ const TOOLS: &[Tool] = &[
         schema: || obj(json!({"file_id": {"type": "integer"}, "path": {"type": "string", "description": "The subtitle file's path as given by the subtitles tool"}, "correct": {"type": "boolean"}}), &["file_id", "path"]),
     },
     Tool { name: "delete_title_files", read: false, destructive: true, description: "Free space by deleting all of a title's media files. The title stays in the library, unmonitored so it is not fetched again, and its saved releases stay in the archive for a later re-download. Needs confirm=true.", schema: || obj(json!({"title_id": {"type": "integer"}, "confirm": {"type": "boolean"}}), &["title_id"]) },
-    Tool { name: "delete_file", read: false, destructive: true, description: "Delete one media file by file_id (from title_detail). It goes to the recycle folder if recycling is on, otherwise it is gone at once. Needs confirm=true.", schema: || obj(json!({"file_id": {"type": "integer"}, "confirm": {"type": "boolean"}}), &["file_id"]) },
+    Tool { name: "delete_file", read: false, destructive: true, description: "Delete one media file by file_id (from title_detail). It goes to the recycle folder, and can be put back for a week with restore_deleted. Needs confirm=true.", schema: || obj(json!({"file_id": {"type": "integer"}, "confirm": {"type": "boolean"}}), &["file_id"]) },
     Tool {
         name: "library",
         read: true,
@@ -307,7 +307,8 @@ const TOOLS: &[Tool] = &[
         schema: || obj(json!({"kind": {"type": "string", "enum": ["movie", "series"]}, "genre": {"type": "string"}, "query": {"type": "string"}, "added_within_days": {"type": "integer", "minimum": 1}, "watched": {"type": "boolean"}, "sort": {"type": "string", "enum": ["added", "title"]}, "limit": {"type": "integer", "minimum": 1, "description": "Default 200."}}), &[]),
     },
     Tool { name: "set_file_quality", read: false, destructive: false, description: "Say what quality one media file (file_id from title_detail) really is, by a quality's name such as SDTV, DVD, WEBDL-480p, Bluray-480p, HDTV-720p or Bluray-1080p, when the one it was taken for is wrong. A file named as Spool names files is renamed to match, with its subtitles. Upgrades are judged by the new quality from then on.", schema: || obj(json!({"file_id": {"type": "integer"}, "quality": {"type": "string"}}), &["file_id", "quality"]) },
-    Tool { name: "empty_recycle", read: false, destructive: true, description: "Permanently delete everything in the recycle folder to free disk space. Needs confirm=true.", schema: || obj(json!({"confirm": {"type": "boolean"}}), &[]) },
+    Tool { name: "recently_deleted", read: true, destructive: false, description: "What was deleted, replaced by an upgrade or removed in the last week and can still be put back with restore_deleted, newest first. What went together is one entry.", schema: || obj(json!({}), &[]) },
+    Tool { name: "restore_deleted", read: false, destructive: false, description: "Put back what was deleted, replaced or removed: files, their subtitles and titles, as they were. Takes the restore_id of an entry in recently_deleted. A file that has taken its place since goes to the recycle folder in turn.", schema: || obj(json!({"restore_id": {"type": "integer"}}), &["restore_id"]) },
     Tool { name: "health", read: true, destructive: false, description: "How everything Spool depends on stands: the library's disks, the downloads folder, linked machines, Usenet providers, indexers and their allowances, TMDB, the programs it calls, backups, players, modules and tasks that failed. Each is good, note (worth knowing), bad (does not work until put right), todo (not given yet) or off. Look here first when nothing downloads or something seems broken.", schema: || obj(json!({}), &[]) },
     Tool { name: "restart_check", read: true, destructive: false, description: "Whether Spool can be restarted or upgraded now without interrupting anything: a download being checked or unpacked, an import, a title being moved, a location being looked through, or someone playing. Downloads still coming down do not count; they resume. Ask this before restarting the service.", schema: || obj(json!({}), &[]) },
     Tool { name: "locations", read: true, destructive: false, description: "The places the library lives: the main one and any further disks or shares, each with whether it can be reached, whether Spool manages it or only reads it, how many titles are on it and how much room is free. Gives the location ids the other location tools take.", schema: || obj(json!({}), &[]) },
@@ -525,6 +526,11 @@ impl Mcp {
         }
     }
 
+    /// An assistant that has misunderstood does only so much in a day.
+    fn may_delete(&self, what: Vec<String>) -> Result<(), String> {
+        self.app.assistant_may_delete(&what).map_err(|e| e.to_string())
+    }
+
     async fn get(&self, path: &str) -> Result<Value, String> {
         self.api(Method::GET, path, None).await
     }
@@ -732,11 +738,18 @@ impl Mcp {
                     return Err("title_ids is required".into());
                 }
                 let action = a["action"].as_str().ok_or("action is required")?;
+                // Only what is offered: any other word would go on to the app as it is.
+                if !["monitor", "unmonitor", "set_profile", "search", "find_smaller", "refresh", "delete_files", "remove"].contains(&action) {
+                    return Err(format!("there is no action called {action}"));
+                }
                 let delete_files = action == "delete_files" || (action == "remove" && a["delete_files"].as_bool() == Some(true));
                 if delete_files && !confirmed {
                     let files = self.app.db.file_counts().map_err(|e| e.to_string())?;
                     let (n, bytes) = ids.iter().filter_map(|id| files.get(id)).fold((0u32, 0u64), |t, f| (t.0 + f.0, t.1 + f.1));
                     return Err(format!("this would delete {n} file(s), {:.1} GB, across {} titles. Call again with confirm=true if the person asked for that.", bytes as f64 / (1u64 << 30) as f64, ids.len()));
+                }
+                if matches!(action, "delete_files" | "remove") {
+                    self.may_delete(ids.iter().map(|id| format!("title {id}")).collect())?;
                 }
                 let mut body = json!({"ids": ids, "action": match action {
                     "set_profile" => "profile",
@@ -814,8 +827,9 @@ impl Mcp {
                     let t = self.get(&format!("/api/titles/{id}")).await?;
                     return Err(format!("this would delete {} file(s), {} GB, of {}. Call again with confirm=true if the person asked for that.", t["file_count"], gb(&t["size"]), t["title"]));
                 }
+                self.may_delete(vec![format!("title {id}")])?;
                 let r = self.post(&format!("/api/titles/{id}/free"), json!({})).await?;
-                Ok(json!({"title": r["title"], "files_deleted": r["files"], "gb": gb(&r["bytes"]), "note": if r["recycled"] == true { "moved to the recycle folder; space is reclaimed when that is emptied (empty_recycle)" } else { "deleted; the space is free now" }}))
+                Ok(json!({"title": r["title"], "files_deleted": r["files"], "gb": gb(&r["bytes"]), "note": if r["recycled"] == true { "moved to the recycle folder; it can be put back for a week with restore_deleted, and a person can empty the folder sooner under Activity, Space" } else { "deleted; the space is free now" }}))
             }
             "plex_report" => {
                 let r = self.get("/api/plex").await?;
@@ -963,6 +977,7 @@ impl Mcp {
                     let t = self.get(&format!("/api/titles/{id}")).await?;
                     return Err(format!("this would delete {} file(s), {} GB, of {}. Call again with confirm=true if the person asked for that.", t["file_count"], gb(&t["size"]), t["title"]));
                 }
+                self.may_delete(vec![format!("title {id}")])?;
                 let r = self.api(Method::DELETE, &format!("/api/titles/{id}?delete_files={delete_files}"), None).await?;
                 Ok(json!({"removed": r["deleted"], "files_deleted": delete_files, "saved_releases": "kept in the archive"}))
             }
@@ -1091,6 +1106,7 @@ impl Mcp {
                 if delete_file && !confirmed {
                     return Err("deleting the EPUB needs confirm=true, and only when the person asked for it".into());
                 }
+                self.may_delete(vec![format!("book {id}")])?;
                 self.api(Method::DELETE, &format!("/api/books/{id}?delete_file={delete_file}"), None).await
             }
             "music" => {
@@ -1130,6 +1146,8 @@ impl Mcp {
                 if !confirmed {
                     return Err("deleting a media file needs confirm=true, and only when the person asked for it".into());
                 }
+                let title = self.app.db.file(id).ok().flatten().ok_or("no such file")?.title_id;
+                self.may_delete(vec![format!("title {title}")])?;
                 self.api(Method::DELETE, &format!("/api/files/{id}"), None).await
             }
             "library" => {
@@ -1164,14 +1182,11 @@ impl Mcp {
                 let r = self.api(Method::PATCH, &format!("/api/files/{id}"), Some(json!({"quality": quality}))).await?;
                 Ok(json!({"path": r["file"]["rel_path"], "quality": r["file"]["quality"]["quality"]}))
             }
-            "empty_recycle" => {
-                let info = self.get("/api/recycle").await?;
-                if !confirmed {
-                    return Err(format!("this would permanently delete {} recycled file(s), {} GB. Call again with confirm=true if the person asked for that.", info["files"], gb(&info["bytes"])));
-                }
-                let r = self.post("/api/recycle/empty", json!({})).await?;
-                Ok(json!({"freed_gb": gb(&r["freed"])}))
+            "recently_deleted" => {
+                let r = self.get("/api/recycled").await?;
+                Ok(json!(r.as_array().into_iter().flatten().take(100).map(|g| json!({"restore_id": g["batch"], "names": g["names"], "and_more": g["more"], "what_happened": g["why"], "when": when(&g["at"]), "files": g["files"], "gb": gb(&g["bytes"]), "gone_for_good": when(&g["until"])})).collect::<Vec<_>>()))
             }
+            "restore_deleted" => self.post(&format!("/api/recycled/{}/restore", int("restore_id")?), json!({})).await,
             "health" => self.get("/api/health").await,
             "restart_check" => self.get("/api/busy").await,
             "locations" => {

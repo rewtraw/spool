@@ -913,6 +913,9 @@ impl App {
             base: None,
             compact_of: None,
         };
+        if let Some(why) = self.protected(&title).filter(|_| ep.file_id.is_some()) {
+            bail!("{why}");
+        }
         // Fetched again: the copy filed before is replaced, as an upgrade replaces a file.
         let replaces: Vec<(i64, String, String)> = ep
             .file_id

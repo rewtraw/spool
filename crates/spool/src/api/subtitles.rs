@@ -39,8 +39,9 @@ pub(super) async fn check_file_subtitle(State(app): State<App>, Path(id): Path<i
 }
 
 pub(super) async fn delete_file_subtitle(State(app): State<App>, Path(id): Path<i64>, Json(b): Json<Value>) -> R<Value> {
-    app.delete_sidecar(id, b["rel_path"].as_str().unwrap_or_default())?;
-    Ok(Json(json!({"ok": true})))
+    let batch = crate::recycled::new_batch();
+    app.delete_sidecar(id, b["rel_path"].as_str().unwrap_or_default(), batch)?;
+    Ok(Json(json!({"ok": true, "undo": batch})))
 }
 
 /// Change what is known of a file: whether it is an extra version, and what quality it is,
@@ -75,8 +76,9 @@ pub(super) async fn scan_title(State(app): State<App>, Path(id): Path<i64>) -> R
 }
 
 pub(super) async fn delete_file(State(app): State<App>, Path(id): Path<i64>) -> R<Value> {
-    app.delete_file(id)?;
-    Ok(Json(json!({"ok": true})))
+    let batch = crate::recycled::new_batch();
+    app.delete_file_in(id, batch).map_err(refused)?;
+    Ok(Json(json!({"ok": true, "undo": batch})))
 }
 
 pub(super) async fn upload_nzb(State(app): State<App>, Path(id): Path<i64>, Query(q): Query<HashMap<String, String>>, body: Bytes) -> R<Acquisition> {

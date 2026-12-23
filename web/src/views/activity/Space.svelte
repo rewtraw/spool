@@ -2,7 +2,7 @@
   // Space: what is using the disks, what could go, and compact versions.
   import CompactLibrary from './CompactLibrary.svelte';
   import { api } from '../../lib/api';
-  import { act, loadStatus, toast } from '../../lib/state.svelte';
+  import { act, loadStatus, toast, deleted, deleteMany } from '../../lib/state.svelte';
   import { ago, bytes } from '../../lib/format';
 
   // ---- disk space
@@ -27,8 +27,9 @@
     const lost = spaceChosen.filter((t: any) => !t.can_download_again).length;
     const note = lost ? `${lost} of them ${lost === 1 ? 'has' : 'have'} no saved release, so getting ${lost === 1 ? 'it' : 'them'} back would need a new search.` : 'Each has a saved release, so it can be downloaded again later.';
     if (!confirm(`Delete the files of ${n} ${n === 1 ? 'title' : 'titles'} (${bytes(spaceChosenBytes)})? ${note} They stay in the library, unmonitored.`)) return;
-    const r = await act(() => api.post<any>('/titles/bulk', { ids: spaceChosen.map((t: any) => t.title_id), action: 'free' }));
-    if (r) toast(`Freed ${bytes(r.bytes)} from ${r.done} ${r.done === 1 ? 'title' : 'titles'}`);
+    const r = await deleteMany(spaceChosen.map((t: any) => t.title_id), 'free');
+    if (!r) return;
+    deleted(`Deleted ${bytes(r.bytes)} of ${r.done} ${r.done === 1 ? 'title' : 'titles'}`, r, loadSpace);
     spacePicked = {};
     loadSpace();
     loadStatus();
@@ -45,7 +46,7 @@
     const note = t.can_download_again ? 'A saved release is kept, so it can be downloaded again later.' : 'No saved release is kept for it; getting it back would need a new search.';
     if (!confirm(`Delete the ${t.files === 1 ? 'file' : `${t.files} files`} of ${t.title} (${bytes(t.size)})? ${note} The title stays in the library, unmonitored.`)) return;
     const r = await act(() => api.post<any>(`/titles/${t.title_id}/free`));
-    if (r) toast(r.recycled ? `${bytes(r.bytes)} moved to the recycle folder` : `Freed ${bytes(r.bytes)}`);
+    if (r) deleted(`${bytes(r.bytes)} moved to the recycle folder`, r, loadSpace);
     loadSpace();
     loadStatus();
   }
@@ -88,7 +89,7 @@
         <fieldset class="card">
           <legend>Recycle folder</legend>
           <p class="muted">{space.recycled.files} replaced or deleted {space.recycled.files === 1 ? 'file is' : 'files are'} still on disk, using {bytes(space.recycled.bytes)}. {#if space.recycled.days > 0}They are removed after {space.recycled.days} {space.recycled.days === 1 ? 'day' : 'days'}.{/if}</p>
-          <div><button class="btn" onclick={emptyFromSpace}>Delete them now</button></div>
+          <div><button class="btn" onclick={emptyFromSpace}>Delete them now</button> <a class="btn ghost" href="#/activity/deleted">See what can be put back</a></div>
         </fieldset>
       {/if}
       {#if overTarget.count}

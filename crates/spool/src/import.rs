@@ -105,6 +105,16 @@ pub(crate) fn move_file(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
+/// A name in the recycle folder for a file: its own, after one that no other there has. A long
+/// one loses its beginning, for a name may only be so long.
+pub(crate) fn recycled_name(file: &Path) -> String {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let from = name.char_indices().map(|(i, _)| i).find(|i| name.len() - i <= 220).unwrap_or(0);
+    format!("{}-{n}-{}", now(), &name[from..])
+}
+
 impl App {
     pub(crate) fn ffprobe_path(&self) -> Option<PathBuf> {
         ["/opt/homebrew/bin/ffprobe", "/usr/local/bin/ffprobe", "/usr/bin/ffprobe"].iter().map(PathBuf::from).find(|p| p.is_file()).or_else(|| {
@@ -124,8 +134,7 @@ impl App {
         let root = self.placement().of(&title.path).map(|(l, _)| l.root(title.kind).to_string()).filter(|r| !r.is_empty() && Path::new(&title.path).starts_with(r)).unwrap_or_default();
         let root = if root.is_empty() { Path::new(&title.path).parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default() } else { root };
         let day = chrono::Local::now().format("%Y%m%d").to_string();
-        let name = file_abs.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        Path::new(&root).join(".spool-recycle").join(day).join(format!("{}-{}", now(), name))
+        Path::new(&root).join(".spool-recycle").join(day).join(recycled_name(file_abs))
     }
 
     /// Make sure the title has a folder path, deriving one from the naming settings if not.
@@ -250,8 +259,20 @@ impl App {
             }
         }
 
+        // Subtitles timed for a video go where the video does, and are noted with it.
+        let title = self.db.title(op.title_id)?;
+        let mut subtitles = std::collections::HashMap::new();
+        for (id, _, _) in &op.replaces {
+            if let (Some(t), Some(f)) = (&title, self.db.file(*id)?) {
+                subtitles.insert(*id, self.recycle_subtitles(t, &f));
+            }
+        }
+        let batch = crate::recycled::new_batch();
         self.db.tx(|tx| {
-            for (id, _, _) in &op.replaces {
+            for (id, _, kept) in &op.replaces {
+                if !kept.is_empty() && Path::new(kept).exists() {
+                    crate::recycled::note_replaced(tx, batch, *id, kept, subtitles.remove(id).unwrap_or_default())?;
+                }
                 tx.execute("DELETE FROM files WHERE id = ?1", [id])?;
             }
             let existing: Option<i64> = {
@@ -498,6 +519,11 @@ impl App {
                     files.iter().filter(|f| ids.contains(&f.id)).collect()
                 }
             };
+            if !old.is_empty() {
+                if let Some(why) = self.protected(title) {
+                    return Err(Blocked::Needs(format!("{why}, or remove this download")));
+                }
+            }
             for o in &old {
                 if forced_episodes.is_none() && !acq.replace_better && profile.compare(o.quality.quality, quality.quality) == std::cmp::Ordering::Greater {
                     return Err(Blocked::Needs(format!(
@@ -641,15 +667,10 @@ impl App {
         for op in &ops {
             let id = self.journal(op)?;
             let (app, op2) = (self.clone(), op.clone());
-            // Subtitle files timed for a video go when the video does.
-            let old_subs: Vec<PathBuf> = op.replaces.iter().filter_map(|r| self.db.file(r.0).ok().flatten()).flat_map(|f| f.subtitles.into_iter().map(|s| Path::new(&title.path).join(s.rel_path))).collect();
             let res = tokio::task::spawn_blocking(move || app.execute(id, &op2)).await?;
             if let Err(e) = res {
                 self.db.with(|c| c.execute("UPDATE journal SET state = 'failed' WHERE id = ?1", [id]))?;
                 return block(self, &mut acq, format!("could not move the file into the library: {e:#}"));
-            }
-            for p in old_subs {
-                let _ = std::fs::remove_file(p);
             }
             // A compact version made from a file that has been replaced is of the old one.
             for (old, _, _) in &op.replaces {
@@ -723,43 +744,7 @@ impl App {
 
     /// Move a library file to the recycle folder and forget it.
     pub fn delete_file(&self, file_id: i64) -> Result<()> {
-        let file = self.db.file(file_id)?.ok_or_else(|| anyhow!("no such file"))?;
-        let title = self.db.title(file.title_id)?.ok_or_else(|| anyhow!("no such title"))?;
-        // A compact version is Spool's own, wherever the title itself is kept.
-        if file.compact_of.is_some() {
-            return self.delete_compact(file_id);
-        }
-        if let Some(why) = self.title_locked(&title) {
-            bail!(why);
-        }
-        if file.base.is_some() {
-            bail!("this copy of {} is on another location, where Spool changes nothing", title.title);
-        }
-        // Its compact versions go with it.
-        self.drop_compacts_of(file_id);
-        let abs = Path::new(&title.path).join(&file.rel_path);
-        for s in &file.subtitles {
-            let _ = std::fs::remove_file(Path::new(&title.path).join(&s.rel_path));
-        }
-        if abs.exists() {
-            let recycle = self.recycle_path(&title, &abs);
-            if recycle.as_os_str().is_empty() {
-                std::fs::remove_file(&abs).with_context(|| format!("deleting {}", abs.display()))?;
-            } else {
-                self.file_move(&abs, &recycle)?;
-            }
-            // Leave no empty folder behind for Plex to show.
-            if let Some(parent) = abs.parent() {
-                let _ = std::fs::remove_dir(parent);
-                if title.kind == Kind::Series {
-                    let _ = std::fs::remove_dir(&title.path);
-                }
-            }
-        }
-        self.db.with(|c| c.execute("DELETE FROM files WHERE id = ?1", [file_id]))?;
-        self.db.add_history(Some(title.id), "file_deleted", serde_json::json!({"path": abs.to_string_lossy()}))?;
-        self.emit(Event::Title { id: title.id });
-        Ok(())
+        self.delete_file_in(file_id, crate::recycled::new_batch())
     }
 
     fn recycle_roots(&self) -> Vec<PathBuf> {
@@ -773,7 +758,7 @@ impl App {
     /// Number of files and total bytes waiting in the recycle folders.
     pub fn recycle_usage(&self) -> (usize, u64) {
         let mut files = vec![];
-        for root in self.recycle_roots() {
+        for root in self.recycle_roots().into_iter().chain([self.own_recycle()]) {
             walk(&root, &mut files);
         }
         let bytes = files.iter().filter_map(|f| std::fs::metadata(f).ok()).map(|m| m.len()).sum();
@@ -787,6 +772,8 @@ impl App {
         if roots.is_empty() {
             bail!("the media volume is not mounted");
         }
+        let roots = roots.into_iter().chain([self.own_recycle()]);
+        let mut emptied = vec![];
         let cutoff = (chrono::Local::now() - chrono::Duration::days(crate::settings::fixed::RECYCLE_DAYS)).format("%Y%m%d").to_string();
         let mut freed = 0;
         for root in roots {
@@ -801,10 +788,12 @@ impl App {
                     let ok = if e.path().is_dir() { std::fs::remove_dir_all(e.path()).is_ok() } else { std::fs::remove_file(e.path()).is_ok() };
                     if ok {
                         freed += size;
+                        emptied.push(e.path());
                     }
                 }
             }
         }
+        self.forget_recycled(&emptied)?;
         Ok(freed)
     }
 

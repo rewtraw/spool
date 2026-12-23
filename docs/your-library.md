@@ -80,11 +80,20 @@ Plex, Jellyfin and Kodi attach artwork and notes to a film by name: `Film (1999)
 
 ## Getting something back
 
-- **The recycle folder.** Replaced and deleted files are moved to a `.spool-recycle` folder in the library they came from, and removed after a week. Activity, Space empties it sooner.
+- **Undo.** Whatever you delete, the message that says so has an Undo. After that, Activity, Recently deleted, lists everything deleted, removed or replaced in the last week, each with a button that puts it back: files, their subtitles, and titles with their episodes.
+- **The recycle folder.** That is where those files wait: a `.spool-recycle` folder in the library they came from, or `recycle` in Spool's data folder for books. They are removed after a week. Activity, Space empties it sooner, and what was in it cannot be put back.
 - **The import journal.** What an import will move and replace is written down before any file moves. An import interrupted by a restart or a power cut is finished at the next start.
 - **The archive.** Spool keeps the NZB of everything it downloads, so a file deleted to make room can be downloaded again while the post is still on Usenet.
 - **Backups.** The database is backed up each night into Spool's data folder, and to a second folder if you name one.
 - **History.** Every import, replacement and deletion is listed under Activity and on the title's page, with the reason.
+
+## Keeping it safe
+
+- **Protect a title** on its page, or many at once in the library. Its files cannot be deleted or replaced by anyone or anything, upgrades and assistants included, until you take the protection off. Use it for home movies and anything you could not find again.
+- **Deleting many titles at once** asks you to type how many. More than ten is many, and so is more than a twentieth of the library.
+- **Many files gone at once** are not taken to be gone. If a look through the library finds more than 20 files missing, or files missing from more than 5 titles, Spool keeps them on record, downloads nothing in their place, and asks on the Health page. If they come back, the question goes away by itself.
+
+These guard against slips. They are not a backup: a disk that dies takes its recycle folder with it.
 
 ## A careful way in
 

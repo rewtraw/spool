@@ -520,10 +520,13 @@ impl App {
         });
     }
 
-    pub fn remove_book(&self, id: i64, delete_file: bool) -> Result<()> {
+    /// Take a book out. Its file waits in the recycle folder, as a film's would; what comes
+    /// back is the batch to put it back by, when there was one.
+    pub fn remove_book(&self, id: i64, delete_file: bool) -> Result<Option<i64>> {
         let Some(b) = self.db.book(id)? else { bail!("no such book") };
+        let mut undo = None;
         if delete_file && !b.file.is_empty() {
-            let _ = std::fs::remove_file(self.books.files_dir().join(&b.file));
+            undo = self.recycle_book_file(&b, "deleted")?;
         }
         if let Some(c) = &b.chosen {
             self.drop_partial(&c.md5);
@@ -537,7 +540,8 @@ impl App {
         if b.state != BookState::Have {
             self.cancel_conversion(b.conversion.clone());
         }
-        self.db.delete_book(id)
+        self.db.delete_book(id)?;
+        Ok(undo)
     }
 
     /// Take this file for the book: one of those offered, or any by its MD5.
@@ -890,8 +894,8 @@ impl App {
         std::fs::create_dir_all(&files)?;
         let name = file_name(b, &c.md5, ext);
         std::fs::rename(&dest, files.join(&name))?;
-        if !b.file.is_empty() && b.file != name {
-            let _ = std::fs::remove_file(files.join(&b.file));
+        if b.file != name {
+            self.recycle_book_file(b, "replaced")?;
         }
         b.file = name;
         b.opened_title = opened.title;

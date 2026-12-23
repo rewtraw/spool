@@ -1578,6 +1578,30 @@ async fn a_search_for_a_smaller_copy_replaces_an_oversized_file_with_one_that_fi
     assert_eq!(files[0].quality.quality, Quality::Webdl1080p);
     assert!(tree(&w.root.join("Movies")).iter().any(|p| p.contains(".spool-recycle") && p.contains("-BIG")), "the replaced file waits in the recycle folder");
 
+    // What was replaced can be had back in its place, and what replaced it goes aside in turn.
+    let app = w.app.clone();
+    let gone = w.app.recently_deleted().unwrap();
+    assert_eq!((gone.len(), gone[0]["why"].as_str()), (1, Some("replaced")), "{gone:?}");
+    let batch = gone[0]["batch"].as_i64().unwrap();
+    let back = tokio::task::spawn_blocking(move || app.restore_batch(batch)).await.unwrap().unwrap();
+    assert_eq!((back.restored, back.problems.len()), (1, 0), "{:?}", back.problems);
+    let files = w.app.db.files(movie.id).unwrap();
+    assert_eq!((files.len(), files[0].scene_name.as_deref().unwrap().ends_with("-BIG")), (1, true));
+    assert!(Path::new(&w.app.db.title(movie.id).unwrap().unwrap().path).join(&files[0].rel_path).exists());
+
+    // Protected, it is not replaced even by what was asked for; and with that off, it is.
+    let mut held = w.app.db.title(movie.id).unwrap().unwrap();
+    held.protected = true;
+    w.app.db.save_title(&mut held).unwrap();
+    let refused = w.app.search(movie.id, Scope::Smaller, true, true).await.unwrap();
+    assert!(refused.grabbed.is_empty() && refused.decisions.iter().all(|d| d.rejections.iter().any(|r| r.code == "protected")), "{}", refused.message);
+    held.protected = false;
+    w.app.db.save_title(&mut held).unwrap();
+    let gone = w.app.recently_deleted().unwrap();
+    let (app, batch) = (w.app.clone(), gone[0]["batch"].as_i64().unwrap());
+    tokio::task::spawn_blocking(move || app.restore_batch(batch)).await.unwrap().unwrap();
+    assert_eq!(w.app.db.files(movie.id).unwrap()[0].quality.quality, Quality::Webdl1080p);
+
     // With everything inside the target there is nothing left to do, and no indexer is asked.
     let hits = w.indexer.lock().hits;
     let again = w.app.search(movie.id, Scope::Smaller, true, true).await.unwrap();
@@ -3243,7 +3267,7 @@ async fn a_second_location_is_brought_in_read_or_managed_and_left_alone_while_aw
     let outcome = w.app.search(heat.id, Scope::Movie, true, true).await.unwrap();
     assert!(outcome.message.starts_with("Not searched: Heat is on Elsewhere, which Spool only reads"), "{}", outcome.message);
     assert!(w.app.delete_file(heat_file.id).is_err());
-    assert_eq!(call(&api, "DELETE", &format!("/api/files/{}", heat_file.id), Value::Null).await.0, 400);
+    assert_eq!(call(&api, "DELETE", &format!("/api/files/{}", heat_file.id), Value::Null).await.0, 409);
     assert!(there.join("films/Heat (1995)/Heat.1995.1080p.BluRay.x264-GRP.mkv").exists());
     assert!(w.app.missing_subtitles().unwrap().is_empty() || !w.app.missing_subtitles().unwrap().iter().any(|(f, _)| *f == heat_file.id));
 
@@ -6297,4 +6321,235 @@ async fn players_and_asking_share_spools_own_address() {
     assert_eq!(call_as(&api, by, "PUT", &format!("/api/accounts/{kid}"), json!({"manages": true, "password": "of my own"})).await.0, 200);
     assert_eq!(call_as(&api, by, "PUT", &format!("/api/accounts/{kid}"), json!({"password": ""})).await.0, 409);
     assert_eq!(call_as(&api, by, "POST", "/api/accounts", json!({"name": "Eve", "manages": true})).await.0, 409);
+}
+
+/// A film and a series with files in the library folders of a world, on record.
+fn stocked(w: &World) -> (Title, Title) {
+    let lay = |p: PathBuf, b: &[u8]| {
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, b).unwrap();
+    };
+    let mut heat = w.movie("Heat", 1995, "tt0113277");
+    (heat.tmdb_id, heat.path) = (Some(949), w.root.join("Movies/Heat (1995)").to_string_lossy().to_string());
+    w.app.db.save_title(&mut heat).unwrap();
+    lay(w.root.join("Movies/Heat (1995)/Heat (1995).mkv"), b"the film");
+    lay(w.root.join("Movies/Heat (1995)/Heat (1995).en.srt"), b"1\n00:00:01,000 --> 00:00:02,000\nHello\n");
+    let (mut show, _) = w.series("Example World", 296762, &[(1, 1, "The Original"), (1, 2, "Chestnut")]);
+    show.path = w.root.join("TV Shows/Example World").to_string_lossy().to_string();
+    w.app.db.save_title(&mut show).unwrap();
+    for n in 1..=2 {
+        lay(w.root.join(format!("TV Shows/Example World/Season 01/Example.World.S01E0{n}.1080p.BluRay.x264-GRP.mkv")), format!("episode {n}").as_bytes());
+    }
+    (heat, show)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_deleted_can_be_put_back_as_it_was() {
+    use serde_json::{json, Value};
+    let w = World::new(Mode::Active).await;
+    let api = spool::api::router(w.app.clone());
+    let (heat, show) = stocked(&w);
+    w.app.scan_all().await.unwrap();
+    let film = w.app.db.files(heat.id).unwrap().remove(0);
+    w.app.find_sidecars(film.id).unwrap();
+    let mut film = w.app.db.file(film.id).unwrap().unwrap();
+    if film.subtitles.is_empty() {
+        film.subtitles = w.app.find_sidecars(film.id).unwrap();
+        w.app.db.save_file(&film).unwrap();
+    }
+    assert_eq!(film.subtitles.len(), 1);
+    let library = |w: &World| -> Vec<String> { tree(&w.root).into_iter().filter(|p| (p.starts_with("Movies") || p.starts_with("TV Shows")) && !p.contains(".spool-recycle")).collect() };
+    let before = library(&w);
+    let watched_at = w.app.db.episodes(show.id).unwrap();
+
+    // One file, with its subtitles: gone from the library, and all of it back.
+    let (status, said) = call(&api, "DELETE", &format!("/api/files/{}", film.id), Value::Null).await;
+    assert_eq!(status, 200, "{said}");
+    assert!(!library(&w).iter().any(|p| p.contains("Heat")), "{:?}", library(&w));
+    let (_, list) = call(&api, "GET", "/api/recycled", Value::Null).await;
+    assert_eq!((list[0]["batch"].clone(), list[0]["names"][0].as_str(), list[0]["why"].as_str(), list[0]["away"].as_bool()), (said["undo"].clone(), Some("Heat (1995)"), Some("deleted"), Some(false)), "{list}");
+    let (status, back) = call(&api, "POST", &format!("/api/recycled/{}/restore", said["undo"]), Value::Null).await;
+    assert_eq!((status, back["restored"].as_u64()), (200, Some(1)), "{back}");
+    assert_eq!(library(&w), before);
+    let again = w.app.db.files(heat.id).unwrap().remove(0);
+    assert_eq!((again.id, again.rel_path, again.subtitles), (film.id, film.rel_path.clone(), film.subtitles.clone()));
+    // Put back once, there is nothing left to put back.
+    assert_eq!(call(&api, "POST", &format!("/api/recycled/{}/restore", said["undo"]), Value::Null).await.0, 409);
+
+    // Both titles removed with their files, in one press, come back in one press: the same
+    // titles, their episodes with their files, and monitored as they were.
+    let (status, said) = call(&api, "POST", "/api/titles/bulk", json!({"ids": [heat.id, show.id], "action": "remove", "delete_files": true})).await;
+    assert_eq!((status, said["done"].as_u64()), (200, Some(2)), "{said}");
+    assert!(library(&w).is_empty() && w.app.db.titles(None).unwrap().is_empty());
+    let (status, back) = call(&api, "POST", &format!("/api/recycled/{}/restore", said["undo"]), Value::Null).await;
+    assert_eq!((status, back["problems"].as_array().map(Vec::len)), (200, Some(0)), "{back}");
+    assert_eq!(library(&w), before);
+    let episodes = w.app.db.episodes(show.id).unwrap();
+    assert_eq!(episodes.iter().map(|e| (e.id, e.season, e.episode, e.file_id)).collect::<Vec<_>>(), watched_at.iter().map(|e| (e.id, e.season, e.episode, e.file_id)).collect::<Vec<_>>());
+    assert!(w.app.db.title(show.id).unwrap().unwrap().monitored);
+
+    // Freed to make room, a title stops being monitored; put back, it is again.
+    let (_, said) = call(&api, "POST", &format!("/api/titles/{}/free", show.id), Value::Null).await;
+    assert!(!w.app.db.title(show.id).unwrap().unwrap().monitored);
+    call(&api, "POST", &format!("/api/recycled/{}/restore", said["undo"]), Value::Null).await;
+    assert!(w.app.db.title(show.id).unwrap().unwrap().monitored);
+    assert_eq!(library(&w), before);
+
+    // Removed with its files left, it comes back knowing them.
+    let (_, said) = call(&api, "DELETE", &format!("/api/titles/{}", show.id), Value::Null).await;
+    assert_eq!(library(&w), before);
+    call(&api, "POST", &format!("/api/recycled/{}/restore", said["undo"]), Value::Null).await;
+    assert_eq!(w.app.db.files(show.id).unwrap().len(), 2);
+    assert!(w.app.db.episodes(show.id).unwrap().iter().all(|e| e.file_id.is_some()));
+
+    // Something else in its place goes to the recycle folder in turn.
+    let (_, said) = call(&api, "DELETE", &format!("/api/files/{}", film.id), Value::Null).await;
+    std::fs::create_dir_all(&heat.path).unwrap();
+    std::fs::write(Path::new(&heat.path).join("Heat.1995.720p.HDTV.x264-GRP.mkv"), b"another").unwrap();
+    w.app.scan_all().await.unwrap();
+    let (status, back) = call(&api, "POST", &format!("/api/recycled/{}/restore", said["undo"]), Value::Null).await;
+    assert_eq!(status, 200, "{back}");
+    assert_eq!(library(&w), before);
+    let (_, list) = call(&api, "GET", "/api/recycled", Value::Null).await;
+    assert_eq!(list.as_array().unwrap().len(), 1, "the one put aside can be had back too: {list}");
+
+    // A subtitle alone.
+    let (_, said) = call(&api, "DELETE", &format!("/api/files/{}/subtitles", film.id), json!({"rel_path": film.subtitles[0].rel_path})).await;
+    assert!(!library(&w).iter().any(|p| p.ends_with(".srt")), "{said}");
+    call(&api, "POST", &format!("/api/recycled/{}/restore", said["undo"]), Value::Null).await;
+    assert_eq!((library(&w), w.app.db.file(film.id).unwrap().unwrap().subtitles.len()), (before, 1));
+
+    // A book, with its file; and a book that has another file by then is given its own again.
+    let shelf = w.app.books.files_dir();
+    std::fs::create_dir_all(&shelf).unwrap();
+    std::fs::write(shelf.join("arktos.epub"), b"the book").unwrap();
+    let mut book = spool::books::Book { ol_work: "OL1W".into(), title: "Arktos".into(), file: "arktos.epub".into(), added_at: 1, ..Default::default() };
+    w.app.db.save_book(&mut book).unwrap();
+    let (_, said) = call(&api, "DELETE", &format!("/api/books/{}?delete_file=true", book.id), Value::Null).await;
+    assert!(!shelf.join("arktos.epub").exists() && w.app.db.books().unwrap().is_empty(), "{said}");
+    std::fs::write(shelf.join("other.epub"), b"another").unwrap();
+    let mut other = spool::books::Book { id: 0, file: "other.epub".into(), ..book.clone() };
+    w.app.db.save_book(&mut other).unwrap();
+    let (status, back) = call(&api, "POST", &format!("/api/recycled/{}/restore", said["undo"]), Value::Null).await;
+    assert_eq!(status, 200, "{back}");
+    assert_eq!(std::fs::read(shelf.join("arktos.epub")).unwrap(), b"the book");
+    assert!(!shelf.join("other.epub").exists());
+    assert_eq!(w.app.db.books().unwrap().iter().map(|b| b.file.as_str()).collect::<Vec<_>>(), ["arktos.epub"]);
+
+    // Emptied, the folder and the list are empty.
+    assert_eq!(call(&api, "POST", "/api/recycle/empty", Value::Null).await.0, 200);
+    assert_eq!(call(&api, "GET", "/api/recycled", Value::Null).await.1, json!([]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_library_is_not_deleted_by_a_slip() {
+    use serde_json::{json, Value};
+    let w = World::new(Mode::Active).await;
+    let api = spool::api::router(w.app.clone());
+    let films: Vec<Title> = (0..30)
+        .map(|n| {
+            let mut t = w.movie(&format!("Film {n:02}"), 1950 + n, &format!("tt00000{n:02}"));
+            t.path = w.root.join(format!("Movies/Film {n:02} ({})", 1950 + n)).to_string_lossy().to_string();
+            std::fs::create_dir_all(&t.path).unwrap();
+            std::fs::write(Path::new(&t.path).join("movie.mkv"), b"film").unwrap();
+            w.app.db.save_title(&mut t).unwrap();
+            t
+        })
+        .collect();
+    w.app.scan_all().await.unwrap();
+    let ids: Vec<i64> = films.iter().map(|t| t.id).collect();
+    let on_disk = |w: &World| tree(&w.root.join("Movies")).iter().filter(|p| !p.contains(".spool-recycle")).count();
+
+    // What is protected goes for nobody, by any way in.
+    call(&api, "PATCH", &format!("/api/titles/{}", ids[0]), json!({"protected": true})).await;
+    let file = w.app.db.files(ids[0]).unwrap()[0].id;
+    for (method, uri) in [("DELETE", format!("/api/files/{file}")), ("DELETE", format!("/api/titles/{}?delete_files=true", ids[0])), ("DELETE", format!("/api/titles/{}", ids[0])), ("POST", format!("/api/titles/{}/free", ids[0]))] {
+        let (status, said) = call(&api, method, &uri, Value::Null).await;
+        assert!(status == 409 && said["error"].as_str().unwrap().contains("is protected"), "{method} {uri}: {status} {said}");
+    }
+
+    // An assistant may do a few in a day, however it goes about it, and not empty the folder.
+    let mut access = w.app.settings.access();
+    access.api_key = "full-key".into();
+    w.app.settings.set_access(&access).unwrap();
+    let (refused, said) = tool(&api, "full-key", "bulk_titles", json!({"title_ids": ids, "action": "delete_files", "confirm": true})).await;
+    assert!(refused && said.to_string().contains("more than an assistant may do"), "{said}");
+    let (refused, _) = tool(&api, "full-key", "bulk_titles", json!({"title_ids": [ids[29]], "action": "free"})).await;
+    assert!(refused, "a word that is not offered does not get past the question");
+    let (refused, said) = tool(&api, "full-key", "delete_title_files", json!({"title_id": ids[29], "confirm": true})).await;
+    assert!(!refused, "{said}");
+    let (refused, said) = tool(&api, "full-key", "remove_title", json!({"title_id": ids[28], "delete_files": true, "confirm": true})).await;
+    assert!(refused, "one more would be over a twentieth of the library in a day: {said}");
+    let (_, tools) = mcp(&api, Some("full-key"), "tools/list", json!({})).await;
+    assert!(tools.to_string().contains("restore_deleted") && !tools.to_string().contains("empty_recycle"));
+    assert_eq!(on_disk(&w), 29);
+    let (_, list) = tool(&api, "full-key", "recently_deleted", json!({})).await;
+    let (refused, _) = tool(&api, "full-key", "restore_deleted", json!({"restore_id": list[0]["restore_id"]})).await;
+    assert!(!refused);
+    assert_eq!(on_disk(&w), 30);
+
+    // Everything at once is asked about by number; and what is protected stays.
+    let (status, said) = call(&api, "POST", "/api/titles/bulk", json!({"ids": ids, "action": "free"})).await;
+    assert_eq!((status, on_disk(&w)), (428, 30), "{said}");
+    assert_eq!(call(&api, "POST", "/api/titles/bulk", json!({"ids": ids, "action": "free", "count": 3})).await.0, 428);
+    let (status, said) = call(&api, "POST", "/api/titles/bulk", json!({"ids": ids, "action": "free", "count": 30})).await;
+    assert_eq!((status, said["done"].as_u64(), said["kept"].as_array().map(Vec::len), on_disk(&w)), (200, Some(29), Some(1), 1), "{said}");
+    // Twenty-nine files of one name, deleted in the same moment, all come back.
+    let (_, back) = call(&api, "POST", &format!("/api/recycled/{}/restore", said["undo"]), Value::Null).await;
+    assert_eq!((back["restored"].as_u64(), on_disk(&w)), (Some(29), 30), "{back}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn many_files_gone_at_once_are_asked_about() {
+    use serde_json::Value;
+    let w = World::new(Mode::Active).await;
+    let api = spool::api::router(w.app.clone());
+    let films: Vec<Title> = (0..9)
+        .map(|n| {
+            let mut t = w.movie(&format!("Film {n}"), 1950 + n, &format!("tt000000{n}"));
+            t.path = w.root.join(format!("Movies/Film {n} ({})", 1950 + n)).to_string_lossy().to_string();
+            std::fs::create_dir_all(&t.path).unwrap();
+            std::fs::write(Path::new(&t.path).join("movie.mkv"), b"film").unwrap();
+            w.app.db.save_title(&mut t).unwrap();
+            t
+        })
+        .collect();
+    w.app.scan_all().await.unwrap();
+    let known = |w: &World| w.app.db.all_files().unwrap().len();
+    let file = |n: usize| Path::new(&films[n].path).join("movie.mkv");
+    assert_eq!(known(&w), 9);
+
+    // One gone is one gone.
+    std::fs::remove_file(file(8)).unwrap();
+    let r = w.app.scan_all().await.unwrap();
+    assert_eq!((r.files_missing, r.titles, known(&w), w.app.losses().is_none()), (1, 9, 8, true));
+
+    // Many renamed are not gone.
+    for n in 0..7 {
+        std::fs::rename(file(n), Path::new(&films[n].path).join("renamed.mkv")).unwrap();
+    }
+    let r = w.app.scan_all().await.unwrap();
+    assert_eq!((r.files_added, known(&w), w.app.losses().is_none()), (7, 8, true));
+
+    // Many gone at once stay on record, and Health asks.
+    for n in 0..6 {
+        std::fs::remove_file(Path::new(&films[n].path).join("renamed.mkv")).unwrap();
+    }
+    let r = w.app.scan_all().await.unwrap();
+    assert_eq!((r.files_missing, known(&w), w.app.losses().map(|l| l.files)), (0, 8, Some(6)));
+    let (_, health) = call(&api, "GET", "/api/health", Value::Null).await;
+    assert!(health["checks"].as_array().unwrap().iter().any(|c| c["id"] == "losses" && c["fix"]["ask"]["path"] == "/losses/accept"), "{health}");
+
+    // Some of them back, what is left is few enough to believe.
+    for n in 0..2 {
+        std::fs::write(Path::new(&films[n].path).join("renamed.mkv"), b"film").unwrap();
+    }
+    std::fs::remove_file(Path::new(&films[6].path).join("renamed.mkv")).unwrap();
+    std::fs::remove_file(file(7)).unwrap();
+    let r = w.app.scan_all().await.unwrap();
+    assert_eq!((r.files_missing, known(&w)), (0, 8), "six of nine again");
+    let (status, _) = call(&api, "POST", "/api/losses/accept", Value::Null).await;
+    assert_eq!((status, known(&w), w.app.losses().is_none()), (200, 2, true));
+    // What is gone for good is not kept from being looked for.
+    assert!(w.app.db.files(films[5].id).unwrap().is_empty());
 }

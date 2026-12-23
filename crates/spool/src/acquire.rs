@@ -313,6 +313,14 @@ fn ruled_out(tc: &TitleContext, scope: Option<Scope>, covered: &[&Episode]) -> O
         Some(Scope::Season(n)) if covered.iter().any(|e| e.season != n) || covered.is_empty() => return Some(rej("not_requested", format!("is not season {n}"))),
         _ => {}
     }
+    // What is protected is not replaced. What of it is missing may still come.
+    let held = match tc.title.kind {
+        Kind::Movie => tc.files.iter().any(|f| !f.extra),
+        Kind::Series => covered.iter().any(|e| e.file_id.is_some()),
+    };
+    if tc.title.protected && held {
+        return Some(rej("protected", "the title is protected, and this would replace what it has"));
+    }
     // A search for a smaller copy replaces what is too big and leaves alone what already fits.
     if tc.smaller {
         let touches = match tc.title.kind {

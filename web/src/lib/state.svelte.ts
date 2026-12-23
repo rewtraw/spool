@@ -39,17 +39,49 @@ export const app = $state({
   /** Whether sign-in is asked for, so whether signing out means anything. */
   signInRequired: false,
   /** The players' port, where someone who only watches asks for more. */
-  toasts: [] as { id: number; text: string; kind: 'info' | 'error' }[],
+  toasts: [] as { id: number; text: string; kind: 'info' | 'error'; undo?: () => void }[],
 });
 
 let toastId = 0;
-export function toast(text: string, kind: 'info' | 'error' = 'info') {
+export function toast(text: string, kind: 'info' | 'error' = 'info', undo?: () => void) {
   const id = ++toastId;
-  app.toasts.push({ id, text, kind });
-  setTimeout(() => {
+  const close = () => {
     const i = app.toasts.findIndex((t) => t.id === id);
     if (i >= 0) app.toasts.splice(i, 1);
-  }, kind === 'error' ? 7000 : 3500);
+  };
+  app.toasts.push({ id, text, kind, undo: undo && (() => (close(), undo())) });
+  setTimeout(close, undo ? 12000 : kind === 'error' ? 7000 : 3500);
+}
+
+/** Put back what went in one batch, and say how that went. */
+export async function restore(batch: number): Promise<boolean> {
+  const r = await act(() => api.post<any>(`/recycled/${batch}/restore`));
+  if (!r) return false;
+  const what = r.names.length === 1 ? r.names[0] : `${r.names.length} things`;
+  if (r.problems.length) toast(`Put back ${what}, but not everything. ${r.problems[0]}`, 'error');
+  else toast(`Put back ${what}`);
+  loadTitles();
+  return true;
+}
+
+/** Say what was deleted, with a way back. What else was wrong with it is said too. */
+export function deleted(text: string, r: { undo?: number | null; kept?: string[] }, after?: () => void) {
+  const { undo } = r;
+  toast(text, 'info', undo ? async () => { if (await restore(undo)) after?.(); } : undefined);
+  if (r.kept?.length) toast(r.kept.length === 1 ? r.kept[0] : `${r.kept.length} were left alone. ${r.kept[0]}`, 'error');
+}
+
+/** Delete or remove many titles. When the server finds them many, their number is typed first. */
+export async function deleteMany(ids: number[], action: 'free' | 'remove', extra: Record<string, unknown> = {}): Promise<any> {
+  try {
+    return await api.post<any>('/titles/bulk', { ids, action, ...extra });
+  } catch (e: any) {
+    if (e?.status !== 428) return void toast(e?.message ?? 'Something went wrong', 'error');
+  }
+  const said = prompt(`That is ${ids.length} titles at once.\n\nType ${ids.length} to go ahead.`);
+  if (said === null) return;
+  if (said.trim() !== String(ids.length)) return void toast('That was not the number, so nothing was deleted');
+  return act(() => api.post<any>('/titles/bulk', { ids, action, ...extra, count: ids.length }));
 }
 
 /** Run an action and report failure in a toast. Returns undefined on failure. */

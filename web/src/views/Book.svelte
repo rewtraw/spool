@@ -3,7 +3,7 @@
   // An EPUB comes from a module, when this Spool has one that gets them, and goes on to
   // Florilegium; or a PDF, when there is no EPUB, which Florilegium converts.
   import { api, type Book, type Candidate } from '../lib/api';
-  import { act, go, toast } from '../lib/state.svelte';
+  import { act, go, toast, deleted } from '../lib/state.svelte';
   import { ago, bytes, clock } from '../lib/format';
   import { player, playBook, chapterAt } from '../lib/player.svelte';
 
@@ -62,7 +62,10 @@
     if (!b) return;
     const file = b.file ? ` The EPUB Spool kept is deleted too${b.receipt ? '; Florilegium keeps its copy' : ''}.` : '';
     if (!confirm(`Remove “${b.title}” from Spool?${file}`)) return;
-    if (await act(() => api.del(`/books/${id}?delete_file=true`), 'Removed')) go('library?kind=books');
+    const r = await act(() => api.del<any>(`/books/${id}?delete_file=true`));
+    if (!r) return;
+    deleted(`Removed ${b.title}`, r);
+    go('library?kind=books');
   }
 
   const LABEL: Record<string, { text: string; tone: string }> = {

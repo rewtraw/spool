@@ -106,7 +106,7 @@
     <aside class="side">
       <details open>
         <summary>Guides</summary>
-        <nav class="inner" aria-label="Guides"><a class="home" href="./">All guides</a><p>Start here</p><a href="getting-started.html">Getting started</a><a class="on" aria-current="page" href="your-library.html">Your library</a><a class="sub" href="#the-short-answer">The short answer</a><a class="sub" href="#bringing-in-a-library-you-already-have">Bringing in a library you already have</a><a class="sub" href="#what-spool-changes-and-when">What Spool changes, and when</a><a class="sub" href="#what-spool-never-does">What Spool never does</a><a class="sub" href="#what-can-go-wrong">What can go wrong</a><a class="sub" href="#getting-something-back">Getting something back</a><a class="sub" href="#a-careful-way-in">A careful way in</a><p>Using it</p><a href="locations.html">More than one place</a><a href="helper.html">A helper on the NAS</a><a href="players.html">On a television</a><a href="plex.html">Beside Plex</a><a href="collections.html">Collections and anime</a><a href="compact.html">Compact versions</a><a href="videos.html">Videos and lists</a><a href="clips.html">Clips</a><a href="local-files.html">Files it recognises</a><a href="assistants.html">AI assistants</a><p>Reference</p><a href="api.html">The HTTP API</a><a href="architecture.html">How it is put together</a><a href="ideas.html">Ideas</a></nav>
+        <nav class="inner" aria-label="Guides"><a class="home" href="./">All guides</a><p>Start here</p><a href="getting-started.html">Getting started</a><a class="on" aria-current="page" href="your-library.html">Your library</a><a class="sub" href="#the-short-answer">The short answer</a><a class="sub" href="#bringing-in-a-library-you-already-have">Bringing in a library you already have</a><a class="sub" href="#what-spool-changes-and-when">What Spool changes, and when</a><a class="sub" href="#what-spool-never-does">What Spool never does</a><a class="sub" href="#what-can-go-wrong">What can go wrong</a><a class="sub" href="#getting-something-back">Getting something back</a><a class="sub" href="#keeping-it-safe">Keeping it safe</a><a class="sub" href="#a-careful-way-in">A careful way in</a><p>Using it</p><a href="locations.html">More than one place</a><a href="helper.html">A helper on the NAS</a><a href="players.html">On a television</a><a href="plex.html">Beside Plex</a><a href="collections.html">Collections and anime</a><a href="compact.html">Compact versions</a><a href="videos.html">Videos and lists</a><a href="clips.html">Clips</a><a href="local-files.html">Files it recognises</a><a href="assistants.html">AI assistants</a><p>Reference</p><a href="api.html">The HTTP API</a><a href="architecture.html">How it is put together</a><a href="ideas.html">Ideas</a></nav>
       </details>
     </aside>
     <article>
@@ -258,12 +258,20 @@
 <p><strong>An extra taken for the film.</strong> Spool tells extras from the film by the folder and file names media servers use. A featurette with an unmarked name, loose in a film&#39;s folder, looks like a second version of the film. It is kept and never replaced, and it is listed on the title&#39;s page as a version, where you can see it.</p>
 <h2 id="getting-something-back"><a href="#getting-something-back">Getting something back</a></h2>
 <ul>
-<li><strong>The recycle folder.</strong> Replaced and deleted files are moved to a <code>.spool-recycle</code> folder in the library they came from, and removed after a week. Activity, Space empties it sooner.</li>
+<li><strong>Undo.</strong> Whatever you delete, the message that says so has an Undo. After that, Activity, Recently deleted, lists everything deleted, removed or replaced in the last week, each with a button that puts it back: files, their subtitles, and titles with their episodes.</li>
+<li><strong>The recycle folder.</strong> That is where those files wait: a <code>.spool-recycle</code> folder in the library they came from, or <code>recycle</code> in Spool&#39;s data folder for books. They are removed after a week. Activity, Space empties it sooner, and what was in it cannot be put back.</li>
 <li><strong>The import journal.</strong> What an import will move and replace is written down before any file moves. An import interrupted by a restart or a power cut is finished at the next start.</li>
 <li><strong>The archive.</strong> Spool keeps the NZB of everything it downloads, so a file deleted to make room can be downloaded again while the post is still on Usenet.</li>
 <li><strong>Backups.</strong> The database is backed up each night into Spool&#39;s data folder, and to a second folder if you name one.</li>
 <li><strong>History.</strong> Every import, replacement and deletion is listed under Activity and on the title&#39;s page, with the reason.</li>
 </ul>
+<h2 id="keeping-it-safe"><a href="#keeping-it-safe">Keeping it safe</a></h2>
+<ul>
+<li><strong>Protect a title</strong> on its page, or many at once in the library. Its files cannot be deleted or replaced by anyone or anything, upgrades and assistants included, until you take the protection off. Use it for home movies and anything you could not find again.</li>
+<li><strong>Deleting many titles at once</strong> asks you to type how many. More than ten is many, and so is more than a twentieth of the library.</li>
+<li><strong>Many files gone at once</strong> are not taken to be gone. If a look through the library finds more than 20 files missing, or files missing from more than 5 titles, Spool keeps them on record, downloads nothing in their place, and asks on the Health page. If they come back, the question goes away by itself.</li>
+</ul>
+<p>These guard against slips. They are not a backup: a disk that dies takes its recycle folder with it.</p>
 <h2 id="a-careful-way-in"><a href="#a-careful-way-in">A careful way in</a></h2>
 <ol>
 <li>Install Spool and pause it (Activity, <strong>Pause</strong>).</li>

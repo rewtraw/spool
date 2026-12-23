@@ -282,6 +282,8 @@ export interface Title {
   original_language?: string | null;
   /** The AniList entries it is, when it is anime; empty when it is not. */
   anilist?: number[];
+  /** Its files may not be deleted or replaced. */
+  protected?: boolean;
   id: number;
   kind: Kind;
   title: string;

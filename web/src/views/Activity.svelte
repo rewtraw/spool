@@ -4,6 +4,7 @@
   import { ago, bytes, duration, pct, qualityName, STATE_LABEL } from '../lib/format';
   import JobLine from '../components/JobLine.svelte';
   import '../lib/panes.css';
+  import Deleted from './activity/Deleted.svelte';
   import Space from './activity/Space.svelte';
   import Upkeep from './activity/Upkeep.svelte';
 
@@ -198,8 +199,8 @@
 </header>
 
 <div class="tabs" role="tablist">
-  {#each [['queue', 'Queue'], ['history', 'History'], ['blocklist', 'Blocklist'], ['space', 'Space'], ['upkeep', 'Upkeep']] as [id, label]}
-    <a role="tab" aria-selected={tab === id} class:on={tab === id} href="#/activity/{id}">{label}</a>
+  {#each [['queue', 'Queue'], ['history', 'History'], ['deleted', 'Recently deleted'], ['blocklist', 'Blocklist'], ['space', 'Space'], ['upkeep', 'Upkeep']] as [id, label]}
+    <a role="tab" aria-selected={tab === id} class:on={tab === id} href="#/activity/{id}" style="white-space:nowrap">{label}</a>
   {/each}
 </div>
 
@@ -428,6 +429,8 @@
       </table>
     </div>
   {/if}
+{:else if tab === 'deleted'}
+  <Deleted />
 {:else if tab === 'space'}
   <div class="panes"><Space /></div>
 {:else if tab === 'upkeep'}
