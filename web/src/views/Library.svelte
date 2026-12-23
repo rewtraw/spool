@@ -445,7 +445,7 @@
 
 {#if sizes.total > 0 && app.titlesLoaded && othersLoaded}
   <p class="faint sizes">
-    {#if sizes.parts.length > 1}{#each sizes.parts as [label, n], i}{i ? ' · ' : ''}{label} {bytes(n)}{/each} · {/if}{sizes.parts.length > 1 ? 'all ' : ''}{bytes(sizes.total)}{atPlace ? ` on ${atPlace}` : ''}
+    {#if sizes.parts.length > 1}{#each sizes.parts as [label, n], i}{i ? ' · ' : ''}{label} {bytes(n)}{/each}{' · '}{/if}{sizes.parts.length > 1 ? 'all ' : ''}{bytes(sizes.total)}{atPlace ? ` on ${atPlace}` : ''}
   </p>
 {/if}
 {#if !app.titlesLoaded || (scope !== 'video' && !othersLoaded)}

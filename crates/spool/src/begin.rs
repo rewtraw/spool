@@ -26,6 +26,12 @@ fn folders_in(at: &Path) -> Vec<String> {
     names
 }
 
+/// Whether a folder is where Apple's TV or Music app keeps its own library, as `TV` in a Mac's
+/// Movies folder is. Those are not for filing in.
+fn is_apples(folder: &Path) -> bool {
+    std::fs::read_dir(folder).into_iter().flatten().flatten().any(|e| e.path().extension().is_some_and(|x| x == "tvlibrary" || x == "musiclibrary"))
+}
+
 /// Where disks and shares usually are, to start looking from.
 fn starting_places() -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = vec![];
@@ -61,7 +67,7 @@ pub fn look_in(at: &str) -> Value {
     let inside = folders_in(path);
     let mut plan = serde_json::Map::new();
     for (setting, made, names) in KINDS {
-        let there = names.iter().find_map(|n| inside.iter().find(|i| i.to_lowercase() == *n));
+        let there = names.iter().find_map(|n| inside.iter().find(|i| i.to_lowercase() == *n && !is_apples(&path.join(i))));
         plan.insert(setting.to_string(), json!({"path": path.join(there.map_or(*made, String::as_str)), "there": there.is_some()}));
     }
     json!({
@@ -223,6 +229,14 @@ mod tests {
         assert_eq!((&v["plan"]["movie_root"], &v["plan"]["music_root"]), (&json!({"path": format!("{at}/films"), "there": true}), &json!({"path": format!("{at}/Music"), "there": false})));
         assert!(v["problem"].is_null() && v["free"].as_u64() > Some(0));
         assert!(look_in("/no/such/place")["problem"].as_str().unwrap().contains("not there"));
+    }
+
+    #[test]
+    fn the_tv_apps_own_folder_is_not_filed_in() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("TV/TV Library.tvlibrary")).unwrap();
+        let v = look_in(&dir.path().display().to_string());
+        assert_eq!(v["plan"]["series_root"], json!({"path": dir.path().join("TV Shows"), "there": false}));
     }
 
     #[test]

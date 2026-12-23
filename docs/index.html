@@ -104,18 +104,44 @@
     </div>
   </section>
 
+  <section>
+    <div class="show flip">
+      <div class="copy">
+        <p class="eyebrow">Health</p>
+        <h2>When something stops working, it says what.</h2>
+        <p class="sub">A full disk, a lapsed subscription, a NAS that is off. Spool checks everything it depends on, all day.</p>
+        <ul>
+          <li><b>What is wrong comes first,</b> in plain words.</li>
+          <li><b>A button beside it</b> goes to where it is put right.</li>
+        </ul>
+      </div>
+      <div class="window"><div class="bar"><i></i><i></i><i></i></div><img src="assets/health.png" alt="Spool's Health page: a full downloads disk listed first with a button to see what can go, and everything that works below it" width="1200" height="900" loading="lazy"></div>
+    </div>
+  </section>
+
   <section id="start">
     <p class="eyebrow">Get started</p>
-    <h2>Set it up on a computer at home.</h2>
-<pre><span class="c"># with Docker</span>
-git clone https://github.com/rewtraw/spool && cd spool
-mkdir -p data && $EDITOR compose.yaml   <span class="c"># set the user and your media path</span>
-docker compose up -d --build            <span class="c"># http://localhost:7979</span>
+    <h2>Set up in one sitting.</h2>
+    <p class="sub">On a NAS, a Linux machine or a Mac, with Docker. One file, with two lines in it to change.</p>
+<pre>curl -O https://raw.githubusercontent.com/rewtraw/spool/main/compose.yaml
+$EDITOR compose.yaml        <span class="c"># your user, and the folder that holds your media</span>
+docker compose up -d        <span class="c"># then open http://localhost:7979</span></pre>
+    <p class="note">There are steps for <a href="guide/getting-started.html#with-docker">Unraid and TrueNAS SCALE</a>, and for <a href="guide/getting-started.html#from-source">building it from source</a>.</p>
 
-<span class="c"># or from source: Rust, Bun, and par2, 7zz and ffmpeg on the PATH</span>
-(cd web && bun install && bun run build)
-cargo run --release -p spool -- serve</pre>
-    <p class="note">Spool runs on a Mac, a Linux machine or a NAS. It downloads from Usenet, so you need an account with a Usenet provider and an indexer. It starts in a practice mode that changes nothing until you say so. Already using Radarr, Sonarr and SABnzbd? <code>spool migrate</code> brings your library and settings across, and Spool works beside Plex if you would rather keep it. To watch, you use a player app such as Infuse on your television or phone, pointed at Spool. <a href="guide/getting-started.html">Getting started</a> has every step.</p>
+    <div class="show setup">
+      <div class="copy">
+        <h3>Then Home asks for four things.</h3>
+        <p class="sub">In any order, now or later. Each is tried before it is kept, so you know it works.</p>
+        <ul>
+          <li><b>A folder</b> for your library. One you have already is fine.</li>
+          <li><b>A Usenet provider,</b> which downloads come from. A few dollars a month.</li>
+          <li><b>An indexer,</b> which knows what is posted. Often free, or a few dollars.</li>
+          <li><b>A TMDB key,</b> free, for finding films and their posters.</li>
+        </ul>
+      </div>
+      <div class="window"><div class="bar"><i></i><i></i><i></i></div><img src="assets/start.png" alt="A new Spool's Home: the library is done, and the card for a Usenet provider is open with a choice of names and a place to sign in" width="1200" height="900" loading="lazy"></div>
+    </div>
+    <p class="note"><b>Coming from Radarr or Sonarr?</b> Give Spool their addresses and API keys and it brings over your titles and what you still want, changing nothing there. It works beside Plex too, if you would rather keep it. To watch on a television, use a player such as Infuse. Spool is in beta: <a href="https://github.com/rewtraw/spool/releases">what is new</a>, and <a href="https://github.com/rewtraw/spool/issues">where to say what broke</a>.</p>
   </section>
 
   <footer>

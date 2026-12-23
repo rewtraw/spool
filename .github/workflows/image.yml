@@ -5,6 +5,7 @@ name: Image
 #
 #   edge            the main branch, each time it changes
 #   1.2.3, latest   a release: a tag v1.2.3, once the tests have passed on it
+#                   (until there is a release, the newest trial, such as v1.2.3-beta.1)
 #   latest          the last release built again each week, with that week's yt-dlp and Debian's
 #                   security fixes
 on:
@@ -41,6 +42,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           release=$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+[.][0-9]+[.][0-9]+$' | head -1 || true)
+          # Before the first release, the newest trial is what there is to install.
+          [ -n "$release" ] || release=$(git tag -l 'v*' --sort=-v:refname | head -1)
           ref=$GITHUB_SHA
           case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
             schedule:*)
@@ -50,7 +53,7 @@ jobs:
               version=${GITHUB_REF#refs/tags/v}
               grep -q "^version = \"$version\"$" Cargo.toml || { echo "Cargo.toml does not say $version"; exit 1; }
               tags=$version
-              # A trial such as v1.0.0-beta.1, or a fix to an older release, is not the latest.
+              # A trial once there is a release, or a fix to an older one, is not the latest.
               [ "v$version" != "$release" ] || tags="$tags latest" ;;
             *) tags=edge ;;
           esac

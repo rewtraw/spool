@@ -156,3 +156,9 @@ section > a.more { margin-top: 18px; }
   .stations { grid-template-columns: 1fr 1fr; border-radius: 0 0 14px 14px; margin: 0 -24px; border-left: 0; border-right: 0; border-radius: 0; }
 }
 @media (max-width: 480px) { .stations { grid-template-columns: 1fr; } }
+
+/* Getting started: the commands, then what Home asks for. */
+.show.setup { margin-top: 56px; }
+.copy h3 { font: 600 24px/1.2 var(--serif); margin: 0 0 12px; }
+.note b { color: var(--text); font-weight: 600; }
+.show.setup + .note { margin-top: 36px; }

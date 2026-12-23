@@ -21,10 +21,10 @@
 - **A helper on the NAS.** When part of the library is on another machine, a small Spool there downloads, unpacks and files onto its own disks and moves titles between them, told what to do by the one you run. Nothing crosses the network and back, and it works only inside the folders it is given. At home it can hand a film to a player itself, on a ticket for that one film.
 - **Knows what else is in a folder.** Trailers, featurettes and other extras, posters and backdrops, theme music and the notes a media server keeps (`.nfo`, `.plexmatch`) are recognised under the names Plex, Jellyfin, Emby and Kodi use. An extra is never taken for the film, so an upgrade replaces the film and nothing else; a poster you put there yourself is the one shown; notes are used to tell what a folder holds; and players are offered the trailers and extras. [docs/local-files.md](docs/local-files.md) lists every name.
 - **Collections, and anime handled as anime.** Series of films are grouped by themselves, and so are an anime's series, films, recaps and side stories, using AniList's record of how they relate, with what is missing from the story listed. The library can show each collection as one tile; players get them as collections, and Plex can be given them as tags. AniList also tells Spool when a "film" is really an OVA posted as episodes.
-- **Plays on the television.** Spool can answer as a Jellyfin server, so a player such as Infuse on Apple TV browses the library with Spool's posters, cast and details, plays each file as it is, and reports what has been watched. It is found on the local network without typing an address. Off until you turn it on under Settings, Players; nothing is transcoded.
+- **Plays on the television.** Spool can answer as a Jellyfin server, so a player such as Infuse on Apple TV browses the library with Spool's posters, cast and details, plays each file as it is, and reports what has been watched. It is found on the local network without typing an address. Off until you turn it on under Settings, People; nothing is transcoded.
 - **Bulk actions** across the library, the queue and the disk-space view.
 - **An MCP endpoint**, so an AI assistant can look things up, explain why a title has not downloaded, and operate Spool.
-- **Careful with your library.** Starts in a mode that changes nothing, journals every import, keeps replaced files in a recycle folder, and refuses to write when the media volume is not mounted.
+- **Careful with your library.** One button pauses everything. It journals every import, keeps replaced files in a recycle folder, and refuses to write when the media volume is not mounted.
 
 <p>
 <img src="docs/assets/title.png" width="49%" alt="A title page">
@@ -87,13 +87,13 @@ cargo run --release -p spool -- serve            # http://localhost:7979
 
 Debian's and Ubuntu's `7zip` cannot open RAR archives. Spool unpacks the common uncompressed kind itself, so most posts are unaffected; for the rest, install 7-Zip from [its own releases](https://github.com/ip7z/7zip/releases), as the container image does.
 
-The first page asks for a name and a password for whoever runs it. Then the home page lists what is left, each with a link to where it goes: the library's folders, a Usenet provider, an indexer, and a free [TMDB API key](https://www.themoviedb.org/settings/api) for looking up films. Films and shows you already have are brought in from Settings, Storage, with **Look for films and shows**.
+The first page asks for a name and a password for whoever runs it. Then Home asks for what is left, each on a card that tries it before keeping it: the library's folder, a Usenet provider, an indexer, and a free [TMDB API key](https://www.themoviedb.org/settings/api) for looking up films. Films and shows you already have are brought in from Settings, Storage, with **Look for films and shows**.
 
 Brought over from Radarr and Sonarr, Spool starts paused: it reads the indexer feeds and notes what it would download, and downloads nothing by itself. **Resume** on Activity, or `spool resume`, sets it going once nothing else manages the same folders.
 
 ### Coming from Radarr, Sonarr and SABnzbd
 
-`spool migrate` reads their databases and settings and brings over the catalog, profiles, indexers and Usenet servers. `spool check-paths` then reports whether every existing file is where Spool's naming would put it, and `spool shadow-report` compares how Spool reads past releases with how they were read before. Nothing on disk is moved.
+A card on a new Spool's Home brings over the titles, profiles and indexers from Radarr and Sonarr, given their addresses and keys. `spool migrate`, on the command line, also brings what they do not hand out: it reads their databases and settings and brings over the catalog, profiles, indexers and Usenet servers. `spool check-paths` then reports whether every existing file is where Spool's naming would put it, and `spool shadow-report` compares how Spool reads past releases with how they were read before. Nothing on disk is moved.
 
 ## Command line
 
