@@ -1,8 +1,8 @@
 //! A second front door for players: the part of Jellyfin's API that an app such as Infuse uses
 //! to browse a library, play from it and report what was watched.
 //!
-//! It listens on its own port, apart from Spool's web app, and has its own sign-in: what a
-//! player is given opens the library and nothing else. Films and episodes are played as they
+//! It answers at Spool's own address, and at Jellyfin's usual port as well where that is free.
+//! It has its own sign-in: what a player is given opens the library and nothing else. Films and episodes are played as they
 //! are; nothing is transcoded.
 
 mod discovery;
@@ -233,7 +233,7 @@ impl Call {
     fn address(&self) -> String {
         match self.header("host") {
             Some(host) => format!("{}://{host}", self.header("x-forwarded-proto").unwrap_or("http")),
-            None => format!("http://localhost:{}", crate::settings::fixed::players_port()),
+            None => format!("http://localhost:{}", self.app.port()),
         }
     }
 
@@ -245,7 +245,7 @@ impl Call {
         if full {
             for (k, v) in [
                 ("OperatingSystemDisplayName", json!("")), ("HasPendingRestart", json!(false)), ("IsShuttingDown", json!(false)), ("SupportsLibraryMonitor", json!(false)),
-                ("WebSocketPortNumber", json!(crate::settings::fixed::players_port())), ("CompletedInstallations", json!([])), ("CanSelfRestart", json!(false)),
+                ("WebSocketPortNumber", json!(self.app.port())), ("CompletedInstallations", json!([])), ("CanSelfRestart", json!(false)),
                 ("CanLaunchWebBrowser", json!(false)), ("HasUpdateAvailable", json!(false)), ("EncoderLocation", json!("System")), ("SystemArchitecture", json!(std::env::consts::ARCH)),
                 ("PackageName", json!("spool")), ("CastReceiverApplications", json!([])),
             ] {
@@ -264,7 +264,10 @@ impl Call {
         let password = self.given("Pw").or_else(|| self.given("Password")).unwrap_or_default();
         // An account that may not sign in is answered as one that is not there.
         let who = self.app.db.accounts().unwrap_or_default().into_iter().find(|a| a.enabled && a.name.trim().eq_ignore_ascii_case(name.trim()));
-        let right = who.as_ref().is_some_and(|a| a.password.is_empty() || crate::settings::verify_password(&a.password, &password));
+        // One with no password signs in by name: at home, and not at a name the rest of the world
+        // may be able to reach.
+        let at_home = crate::api::at_a_local_name(&self.headers);
+        let right = who.as_ref().is_some_and(|a| if a.password.is_empty() { at_home } else { crate::settings::verify_password(&a.password, &password) });
         let Some(who) = who.filter(|_| right) else {
             tracing::warn!(client = %self.client("Client"), device = %self.client("Device"), "a player gave the wrong name or password");
             tokio::time::sleep(std::time::Duration::from_millis(600)).await;
@@ -363,11 +366,13 @@ impl Call {
 
         // What a player may ask before it has signed in.
         match (reading, path.as_slice()) {
-            // In a browser this address is where the people who play ask for something new.
-            (true, []) => return ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], include_str!("ask.html")).into_response(),
+            // In a browser this is where the people who play ask for something new.
+            (true, [] | ["ask"]) => return ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], ASK_PAGE).into_response(),
             (_, ["system", "ping"]) => return Json(json!("Jellyfin Server")).into_response(),
             (true, ["system", "info", "public"]) => return Json(self.system_info(false)).into_response(),
             // Who may sign in, so that a player can offer the names to choose from.
+            // Not told at a name the rest of the world may reach: there it is given by hand.
+            (true, ["users", "public"]) if !crate::api::at_a_local_name(&self.headers) => return Json(json!([])).into_response(),
             (true, ["users", "public"]) => return Json(self.app.db.accounts().unwrap_or_default().iter().filter(|a| a.enabled).map(|a| self.user(a)).collect::<Vec<_>>()).into_response(),
             (true, ["branding", "configuration"]) => return Json(json!({"LoginDisclaimer": "", "CustomCss": "", "SplashscreenEnabled": false})).into_response(),
             (true, ["branding", "css" | "css.css"]) => return ([(header::CONTENT_TYPE, "text/css")], "").into_response(),
@@ -698,7 +703,31 @@ fn redact(query: &str) -> String {
         .join("&")
 }
 
-async fn handle(State(app): State<App>, req: Request) -> Response {
+/// The first words of the addresses players use. Nothing of the web app's begins with one.
+const WORDS: &[&str] = &[
+    "emby", "jellyfin", "system", "users", "userviews", "useritems", "userimage", "userplayeditems", "userfavoriteitems", "items", "shows", "movies", "videos", "audio", "artists", "genres", "studios", "persons", "search",
+    "library", "playback", "playingitems", "sessions", "branding", "quickconnect", "displaypreferences", "mediasegments", "livetv", "channels", "plugins", "packages", "localization", "playlists", "collections", "syncplay",
+    "devices", "scheduledtasks", "socket", "embywebsocket", "clientlog", "years", "trailers", "musicgenres", "startup", "auth", "web", "bitratetest", "spool",
+];
+
+/// Whether an address of Spool's own is one a player uses.
+pub fn is_players(path: &str) -> bool {
+    let first = path.trim_start_matches('/').split('/').next().unwrap_or("").to_lowercase();
+    WORDS.contains(&first.as_str())
+}
+
+/// Whether an address is one of the web app's own pages answers from here, as the one where
+/// the people here ask for more. Those work whether or not players are served, so nothing has to be turned on to ask.
+pub fn is_asking(path: &str) -> bool {
+    let path = path.trim_matches('/').to_lowercase();
+    // A film handed to a player by its link is a page's too: the ticket in it is all it needs.
+    path.starts_with("spool/play/") || matches!(path.as_str(), "ask" | "users/public" | "users/authenticatebyname" | "sessions/logout" | "spool/find" | "spool/asks") || path.starts_with("spool/asks/")
+}
+
+/// The page itself, for a browser.
+const ASK_PAGE: &str = include_str!("ask.html");
+
+pub async fn handle(State(app): State<App>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
     // The address the connection came from, and never one a request claims for itself.
     let peer = parts.extensions.get::<axum::extract::ConnectInfo<std::net::SocketAddr>>().map(|c| c.0.ip());
@@ -731,54 +760,48 @@ async fn handle(State(app): State<App>, req: Request) -> Response {
     response
 }
 
+/// What is worth compressing: not films, nor music, nor what is not known.
+pub fn text_only() -> impl tower_http::compression::predicate::Predicate + Clone {
+    use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
+    DefaultPredicate::new().and(NotForContentType::new("video/")).and(NotForContentType::new("audio/")).and(NotForContentType::new("application/octet-stream"))
+}
+
 /// Everything a player can ask for. Video is sent as it is; the rest is compressed.
 pub fn router(app: App) -> Router {
-    use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
-    let text_only = DefaultPredicate::new().and(NotForContentType::new("video/")).and(NotForContentType::new("application/octet-stream"));
     // Music for a streamer in the house comes this way too (see music::cast::routes).
-    let players = Router::new().fallback(handle).with_state(app.clone()).layer(tower_http::compression::CompressionLayer::new().compress_when(text_only));
+    let players = Router::new().fallback(handle).with_state(app.clone()).layer(tower_http::compression::CompressionLayer::new().compress_when(text_only()));
     crate::music::cast::routes(app).merge(players)
 }
 
-/// Keep the players' door in step with the settings: open it, move it or close it as they change.
+/// Keep what serves players in step with the settings. They are answered at Spool's own address
+/// for as long as it is turned on; this answers those that shout to find a server, and opens
+/// Jellyfin's usual port too, for a player that was given it or tries it by itself. That port
+/// being taken, by Jellyfin say, is no trouble: Spool's own address is the one people are told.
 pub fn spawn(app: App, host: String) {
     tokio::spawn(async move {
-        let mut open: Option<(u16, Vec<tokio::task::JoinHandle<()>>)> = None;
-        let mut refused: Option<u16> = None;
+        let mut open: Vec<tokio::task::JoinHandle<()>> = vec![];
         loop {
-            let g = app.settings.general();
-            let want = g.players_enabled.then(crate::settings::fixed::players_port);
-            if want != open.as_ref().map(|o| o.0) {
-                if let Some((_, tasks)) = open.take() {
-                    tasks.iter().for_each(|t| t.abort());
-                    tracing::info!("no longer serving players");
-                }
-                match want {
-                    None => {
-                        refused = None;
-                        *app.player_status.lock() = String::new();
-                    }
-                    Some(port) => match tokio::net::TcpListener::bind((host.as_str(), port)).await {
-                        Ok(listener) => {
-                            refused = None;
-                            *app.player_status.lock() = format!("Listening on port {port}.");
-                            tracing::info!(port, "serving the library to players");
-                            let router = router(app.clone());
-                            let serve = tokio::spawn(async move {
-                                if let Err(e) = axum::serve(listener, router.into_make_service_with_connect_info::<std::net::SocketAddr>()).await {
-                                    tracing::warn!(error = %e, "the players' server stopped");
-                                }
-                            });
-                            open = Some((port, vec![serve, tokio::spawn(discovery::answer(app.clone(), port)), tokio::spawn(media::fill_in(app.clone()))]));
-                        }
-                        Err(e) => {
-                            *app.player_status.lock() = format!("Port {port} could not be opened: {e}.");
-                            if refused != Some(port) {
-                                tracing::warn!(port, error = %e, "could not open the port for players");
-                                refused = Some(port);
+            let want = app.settings.general().players_enabled;
+            if !want && !open.is_empty() {
+                open.drain(..).for_each(|t| t.abort());
+                *app.players_door.lock() = None;
+                tracing::info!("no longer serving players");
+            } else if want && open.is_empty() {
+                tracing::info!(port = app.port(), "serving the library to players");
+                open.push(tokio::spawn(discovery::answer(app.clone())));
+                open.push(tokio::spawn(media::fill_in(app.clone())));
+                let port = crate::settings::fixed::players_port();
+                match tokio::net::TcpListener::bind((host.as_str(), port)).await {
+                    Ok(listener) => {
+                        *app.players_door.lock() = Some(port);
+                        let router = router(app.clone());
+                        open.push(tokio::spawn(async move {
+                            if let Err(e) = axum::serve(listener, router.into_make_service_with_connect_info::<std::net::SocketAddr>()).await {
+                                tracing::warn!(error = %e, "the players' second port stopped");
                             }
-                        }
-                    },
+                        }));
+                    }
+                    Err(e) => tracing::info!(port, error = %e, "players reach Spool at its own address only"),
                 }
             }
             tokio::time::sleep(std::time::Duration::from_secs(3)).await;
@@ -789,6 +812,18 @@ pub fn spawn(app: App, host: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn players_and_the_web_app_share_an_address() {
+        for path in ["/System/Info/Public", "/emby/Users/Public", "/users/public", "/Videos/abc/stream.mkv", "/Items/1/Images/Primary", "/spool/play/1"] {
+            assert!(is_players(path), "{path}");
+        }
+        for path in ["/", "/index.html", "/assets/index-abc.js", "/favicon.svg", "/api/titles", "/rest/ping", "/mcp", "/ask"] {
+            assert!(!is_players(path), "{path}");
+        }
+        assert!(is_asking("/ask") && is_asking("/Users/Public") && is_asking("/spool/asks/3"));
+        assert!(is_asking("/spool/play/3") && !is_asking("/Items") && !is_asking("/"));
+    }
 
     #[test]
     fn reads_the_sign_in_header_players_send() {

@@ -95,6 +95,12 @@ A move is refused, with the reason, when the other location is away, is only rea
 
 The line of waiting titles is written down. If Spool is restarted, it clears away the half-made copy of the move that was interrupted and takes the line up again from that title.
 
+## The file that says a library is there
+
+Spool writes a small file called `.spool-library` in each folder of the library it may write in. When a disk is unplugged or a share is not mounted, its folder is often still there, empty, and looks like a library with nothing in it. With the file missing Spool knows better: it takes the folder to be away, and writes, records and downloads nothing until it is back. This goes for the main library as for the others.
+
+If you moved the library to a new disk without the file, or deleted it, Health says the folder is not the one it was and has a button, **It is the right folder**, that settles it. A folder that still holds the films Spool knows is recognised without asking.
+
 ## When a location cannot be reached
 
 A NAS that is switched off, or a disk that is unplugged, takes its titles offline:
@@ -103,7 +109,7 @@ A NAS that is switched off, or a disk that is unplugged, takes its titles offlin
 - They are not searched for, downloaded again or upgraded.
 - Files that cannot be seen are not recorded as gone.
 - Players are not offered them, so nothing fails to play.
-- Status shows a notice naming the location.
+- Health says which location it is and why it cannot be reached.
 
 When the location comes back, its titles come back with it. Nothing needs doing.
 
@@ -132,5 +138,5 @@ NFS suits a share that is only read. If Spool is to manage the location, the use
 ## Limits
 
 - New downloads for a title go to its own folder only. Copies elsewhere are found by looking through a location, not made by Spool.
-- Looking through folders is offered for further locations, not for the main one. A main library comes in through `spool migrate` or from Plex; see [Your library and what Spool does to it](your-library.md#bringing-in-a-library-you-already-have).
+- Radarr's and Sonarr's own records of a library come over from Home, or through `spool migrate`; see [Your library and what Spool does to it](your-library.md#bringing-in-a-library-you-already-have).
 - Each location has its own recycle folder, so recycling never copies a file from one disk to another.

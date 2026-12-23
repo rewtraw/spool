@@ -132,7 +132,7 @@ fn who(app: &App, headers: &HeaderMap) -> Option<Who> {
 }
 
 /// What someone who does not run Spool may do: read the library, keep what they have
-/// watched, and sign out. Asking for more is done where players ask.
+/// watched, and sign out. Asking for more has a page of its own, which `asking` lets them into.
 fn a_viewer_may(method: &axum::http::Method, path: &str) -> bool {
     let read = matches!(*method, axum::http::Method::GET | axum::http::Method::HEAD);
     let parts: Vec<&str> = path.trim_start_matches("/api/").split('/').collect();
@@ -143,7 +143,7 @@ fn a_viewer_may(method: &axum::http::Method, path: &str) -> bool {
             // Whoever may play music may play it on the players in the house.
             | (false, ["music", "cast"] | ["music", "cast", _, _])
             | (true, ["titles", _] | ["art", ..] | ["collections", _, "art"] | ["film-part", _, "art"] | ["anime", _, "art"] | ["clips", ..] | ["dialogue", "coverage" | "lines"])
-            | (false, ["logout" | "watched" | "clips"] | ["clips", _])
+            | (false, ["logout" | "watched" | "clips" | "asking"] | ["clips", _])
     )
 }
 
@@ -177,6 +177,12 @@ pub(crate) fn local_name(host: &str) -> bool {
     name.parse::<std::net::IpAddr>().is_ok() || (!name.is_empty() && !name.contains('.')) || [".local", ".localhost", ".ts.net", ".lan", ".home.arpa", ".internal"].iter().any(|s| name.ends_with(s))
 }
 
+/// Whether a request came by a name only this network gives, as far as it says: the name asked
+/// for, the page it was sent from, and what a proxy says it was asked for.
+pub(crate) fn at_a_local_name(headers: &HeaderMap) -> bool {
+    [header::HOST.as_str(), header::ORIGIN.as_str(), "x-forwarded-host"].iter().all(|h| headers.get(*h).and_then(|v| v.to_str().ok()).is_none_or(|h| local_name(h.split_once("://").map_or(h, |(_, at)| at))))
+}
+
 /// A change sent from a page somewhere else, which a browser marks with where it came from.
 fn from_elsewhere(headers: &HeaderMap) -> bool {
     let Some(origin) = headers.get(header::ORIGIN).and_then(|o| o.to_str().ok()) else { return false };
@@ -189,14 +195,15 @@ async fn guard(State(app): State<App>, req: axum::extract::Request, next: axum::
     // A request without a name comes from a program, not a page in a browser, which always gives one.
     let named = app.settings.general();
     if !host.is_empty() && !local_name(host) && !named.answers_to(host) {
-        return ApiError(StatusCode::MISDIRECTED_REQUEST, format!("Spool answers to its address or its name on this network, not {host}. To reach it by this name as well, add the name under Settings, People, or set SPOOL_HOSTS")).into_response();
+        return ApiError(StatusCode::MISDIRECTED_REQUEST, format!("Spool answers to its address or its name on this network, not {host}. To reach it by this name as well, add the name under Settings, Connections, or set SPOOL_HOSTS")).into_response();
     }
     let path = req.uri().path();
     let changes = !matches!(*req.method(), axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS);
     // A proxy may pass on a name of its own, so a page at a name Spool was given is its own too.
     let its_own = req.headers().get(header::ORIGIN).and_then(|o| o.to_str().ok()).is_some_and(|o| named.answers_to(o));
     if changes && path.starts_with("/api/") && from_elsewhere(req.headers()) && !its_own {
-        return ApiError(StatusCode::FORBIDDEN, "a change can only be made from Spool's own pages".into()).into_response();
+        let page = req.headers().get(header::ORIGIN).and_then(|o| o.to_str().ok()).unwrap_or("");
+        return ApiError(StatusCode::FORBIDDEN, format!("a change can only be made from Spool's own pages, and this one came from {page}. If that is where a proxy of yours has Spool, add the name under Settings, Connections, or set SPOOL_HOSTS")).into_response();
     }
     if !path.starts_with("/api/") || path == "/api/login" || path == "/api/session" || path == "/api/claim" {
         return next.run(req).await;
@@ -222,7 +229,7 @@ async fn login(State(app): State<App>, from: Option<axum::Extension<axum::extrac
     let person = app.db.accounts().ok().and_then(|all| all.into_iter().find(|a| a.enabled && a.name.eq_ignore_ascii_case(name)));
     // One with no password signs in by name, as a player does: at home, and not at a name the
     // rest of the world may be able to reach.
-    let at_home = [header::HOST, header::ORIGIN].iter().all(|h| headers.get(h).and_then(|v| v.to_str().ok()).is_none_or(|h| local_name(h.split_once("://").map_or(h, |(_, at)| at))));
+    let at_home = at_a_local_name(&headers);
     match person.filter(|a| if a.password.is_empty() { at_home } else { crate::settings::verify_password(&a.password, given) }) {
         Some(a) => {
             app.login_failures.right(from);
@@ -273,7 +280,6 @@ async fn session(State(app): State<App>, headers: HeaderMap) -> Response {
         }
     }
     let me = w.and_then(|w| w.account).and_then(|id| accounts.iter().find(|a| a.id == id)).map(|a| json!({"id": a.id, "name": a.name}));
-    let g = app.settings.general();
     let body = Json(json!({
         "required": sign_in_required(&accounts),
         "signed_in": w.is_some(),
@@ -281,7 +287,6 @@ async fn session(State(app): State<App>, headers: HeaderMap) -> Response {
         "unclaimed": !sign_in_required(&accounts) && !app.settings.access().open,
         "me": me,
         "manages": w.is_some_and(|w| w.manages),
-        "players": g.players_enabled.then(crate::settings::fixed::players_port),
     }));
     match cookie {
         Some(c) => ([(header::SET_COOKIE, c)], body).into_response(),
@@ -344,8 +349,6 @@ async fn players(State(app): State<App>) -> Json<Value> {
     let g = app.settings.general();
     Json(json!({
         "enabled": g.players_enabled,
-        "port": crate::settings::fixed::players_port(),
-        "status": *app.player_status.lock(),
         "signed_in": app.players.lock().len(),
         "playing": app.playing_now(),
         "requests": app.player_requests.lock().iter().cloned().collect::<Vec<_>>(),
@@ -363,6 +366,14 @@ async fn events(State(app): State<App>, who: Option<axum::Extension<Who>>) -> Ss
         Err(_) => Some(Ok(SseEvent::default().data(r#"{"type":"resync"}"#))),
     });
     Sse::new(stream).keep_alive(KeepAlive::new().interval(std::time::Duration::from_secs(15)))
+}
+
+async fn elsewhere(State(app): State<App>, req: axum::extract::Request) -> Response {
+    let path = req.uri().path();
+    if crate::jellyfin::is_asking(path) || (crate::jellyfin::is_players(path) && app.settings.general().players_enabled) {
+        return crate::jellyfin::handle(State(app), req).await;
+    }
+    assets(req.uri().clone()).await
 }
 
 async fn assets(uri: Uri) -> Response {
@@ -390,6 +401,7 @@ fn api_routes() -> Router<App> {
         .route("/api/logout", post(logout))
         .route("/api/claim", post(claim))
         .route("/api/session", get(session))
+        .route("/api/asking", post(players::asking))
         .route("/api/status", get(status))
         .route("/api/busy", get(busy))
         .route("/api/titles", get(list_titles).post(add_title))
@@ -449,6 +461,7 @@ fn api_routes() -> Router<App> {
         .route("/api/asks/{id}/{answer}", post(ask_answer))
         .route("/api/links", get(links))
         .route("/api/links/pair", post(link_pair))
+        .route("/api/links/{id}", delete(link_remove))
         .route("/api/links/found", get(links_found))
         .route("/api/links/{id}/find", post(link_find))
         .route("/api/titles/move", post(move_titles))
@@ -543,6 +556,7 @@ fn api_routes() -> Router<App> {
         .route("/api/locations", get(locations))
         .route("/api/locations/{id}/look", post(location_look))
         .route("/api/locations/{id}/check", post(location_check))
+        .route("/api/locations/{id}/trust", post(location_trust))
         .route("/api/locations/{id}/found", get(location_found))
         .route("/api/locations/{id}/add", post(location_add))
         .route("/api/events", get(events))
@@ -574,12 +588,13 @@ pub fn router(app: App) -> Router {
     // The MCP endpoint checks its own key, then calls the API in-process.
     let mcp = crate::mcp::routes(app.clone(), api_routes().with_state(app.clone()));
     api_routes()
-        .fallback(assets)
+        .fallback(elsewhere)
         .layer(axum::extract::DefaultBodyLimit::max(64 << 20))
         .layer(axum::middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app.clone())
         .merge(mcp)
-        .layer(tower_http::compression::CompressionLayer::new())
+        // Films and music go as they are: squeezing them gains nothing and loses their length.
+        .layer(tower_http::compression::CompressionLayer::new().compress_when(crate::jellyfin::text_only()))
         // A linked machine comes with a ticket, not the key to the app, and a film is sent as it is.
         // Music players sign in with each request, as Subsonic has them do.
         .merge(crate::music::subsonic::routes(app.clone()))

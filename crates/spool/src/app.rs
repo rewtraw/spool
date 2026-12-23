@@ -149,6 +149,8 @@ pub struct Inner {
     pub volume_access: std::sync::atomic::AtomicU8,
     /// Whether each further location could be reached when last looked at.
     pub location_state: Mutex<HashMap<u32, bool>>,
+    /// Why each could not be reached when it was last looked at; empty for one that could.
+    pub location_why: Mutex<HashMap<u32, String>>,
     /// Locations being looked at right now, so a share that does not answer is asked once.
     pub location_checking: Mutex<HashSet<u32>>,
     /// Locations that were there and have not answered since, with when they last did not.
@@ -213,8 +215,8 @@ pub struct Inner {
     pub player_library_compact: Mutex<Option<((i64, u64), Arc<crate::jellyfin::items::Data>)>>,
     /// The networks that count as home, when they are not to be read from this machine's own.
     pub home: Mutex<Option<Vec<crate::link::Net>>>,
-    /// Where players are being served, or why they are not.
-    pub player_status: Mutex<String>,
+    /// The players' own port, while it is open beside Spool's.
+    pub players_door: Mutex<Option<u16>>,
     /// How everything stood when last looked at. See [`crate::health`].
     pub health: Mutex<crate::health::Kept>,
     pub(crate) health_looking: std::sync::atomic::AtomicBool,
@@ -528,6 +530,7 @@ impl App {
             tasks: Mutex::new(HashMap::new()),
             volume_access: std::sync::atomic::AtomicU8::new(0),
             location_state: Mutex::new(HashMap::new()),
+            location_why: Mutex::new(HashMap::new()),
             location_checking: Mutex::new(HashSet::new()),
             location_slow: Mutex::new(HashMap::new()),
             location_changes: std::sync::atomic::AtomicU64::new(0),
@@ -557,7 +560,7 @@ impl App {
             player_library: Mutex::new(None),
             player_library_compact: Mutex::new(None),
             home: Mutex::new(None),
-            player_status: Mutex::new(String::new()),
+            players_door: Mutex::new(None),
             health: Default::default(),
             health_looking: Default::default(),
             grabbing: Mutex::new(HashSet::new()),
@@ -618,22 +621,36 @@ impl App {
         }
     }
 
+    /// The port Spool itself answers at.
+    pub fn port(&self) -> u16 {
+        self.port.get().copied().unwrap_or(7979)
+    }
+
+    /// The port something in the house is told to come to: the players' own when it is open, for
+    /// the home network may be kept from the app's, and else Spool's.
+    pub fn players_port(&self) -> u16 {
+        self.players_door.lock().unwrap_or_else(|| self.port())
+    }
+
     /// Push current settings into the download engine.
     pub fn apply_engine_config(&self) {
         self.engine.set_config(engine_config(&self.settings, &self.data_dir));
     }
 
-    /// True when the volume media lives on is mounted. Spool never writes media otherwise, so a
-    /// missing external disk cannot turn into files on the internal one.
+    /// True when the main library is there: the disk it is on is mounted, and its folders are
+    /// themselves. Spool never writes media otherwise, so a missing disk or share cannot turn
+    /// into files on the internal one.
     pub fn volume_ok(&self) -> bool {
-        let required = self.settings.general().main().volume;
-        if required.is_empty() {
-            return true;
+        let main = self.settings.general().main();
+        if !main.volume.is_empty() {
+            if !is_mount_point(Path::new(&main.volume)) {
+                return false;
+            }
+            if self.volume_access.load(std::sync::atomic::Ordering::Relaxed) != 2 && !self.check_volume_access(&main.volume) {
+                return false;
+            }
         }
-        if !is_mount_point(Path::new(&required)) {
-            return false;
-        }
-        self.volume_access.load(std::sync::atomic::Ordering::Relaxed) == 2 || self.check_volume_access(&required)
+        self.location_heard(&main)
     }
 
     /// Try to list the volume on a separate thread, because the call can block on a consent
@@ -666,13 +683,18 @@ impl App {
     /// Why the media volume cannot be used right now, in words for the user.
     pub fn volume_problem(&self) -> Option<String> {
         let required = self.settings.general().main().volume;
-        if required.is_empty() || self.volume_ok() {
+        if self.volume_ok() {
             return None;
+        }
+        let access = self.volume_access.load(std::sync::atomic::Ordering::Relaxed);
+        if required.is_empty() || (access == 2 && is_mount_point(Path::new(&required))) {
+            let why = self.location_why.lock().get(&0).filter(|w| !w.is_empty()).cloned().unwrap_or_else(|| "The library does not answer".into());
+            return Some(format!("{why}. Downloads and imports are waiting."));
         }
         if !is_mount_point(Path::new(&required)) {
             return Some(format!("{required} is not mounted. Downloads and imports are waiting."));
         }
-        let refused = self.volume_access.load(std::sync::atomic::Ordering::Relaxed) == 3;
+        let refused = access == 3;
         Some(if !cfg!(target_os = "macos") {
             format!("{required} is mounted but Spool cannot read it. Check that the user Spool runs as has access to it.")
         } else if refused {
@@ -872,9 +894,19 @@ pub fn folder_problem(folder: &str) -> Option<String> {
     let name = std::ffi::CString::new(at.as_os_str().as_bytes()).ok()?;
     // SAFETY: access only reads the path it is given.
     if unsafe { libc::access(name.as_ptr(), libc::W_OK | libc::X_OK) } != 0 {
+        if std::io::Error::last_os_error().raw_os_error() == Some(libc::EROFS) {
+            return Some(format!("{} may only be read: {}", at.display(), if boxed { "it is shared with the container read-only, as with :ro after its path" } else { "it is mounted read-only" }));
+        }
         // SAFETY: these take nothing and cannot fail.
         let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
-        return Some(format!("Spool may not write in {}: it runs as user {uid}, group {gid}, who must be allowed to", at.display()));
+        let owner = std::fs::metadata(at).map(|m| (m.uid(), m.gid())).unwrap_or((uid, gid));
+        let empty = std::fs::read_dir(at).is_ok_and(|mut d| d.next().is_none());
+        return Some(match (boxed, owner) {
+            // What Docker makes when a folder it is told to share does not exist.
+            (true, (0, 0)) if empty => format!("Spool may not write in {}, which is empty and belongs to root. Docker makes a folder like that when the one it was told to share does not exist: check the path before the colon in compose.yaml", at.display()),
+            (true, (o, g)) if o != 0 => format!("Spool may not write in {}: it runs as user {uid}, group {gid}, and the folder belongs to user {o}, group {g}. Set PUID to {o} and PGID to {g} for the container", at.display()),
+            _ => format!("Spool may not write in {}: it runs as user {uid}, group {gid}, who must be allowed to", at.display()),
+        });
     }
     None
 }

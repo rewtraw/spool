@@ -1211,7 +1211,7 @@ impl Mcp {
             "compact_versions" => {
                 let r = self.get("/api/compact").await?;
                 Ok(json!({
-                    "made_with": r["means"],
+                    "made_with": r["means_say"],
                     "made": {"files": r["made"]["files"], "gb": gb(&r["made"]["bytes"]), "originals_gb": gb(&r["made"]["original_bytes"])},
                     "would_gain": {"files": r["would"]["files"], "gb": gb(&r["would"]["bytes"]), "originals_gb": gb(&r["would"]["original_bytes"]), "hours_of_film": (r["would"]["running_secs"].as_f64().unwrap_or(0.0) / 360.0).round() / 10.0},
                     "get_none_because": r["why_not"],

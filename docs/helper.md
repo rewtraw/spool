@@ -1,5 +1,7 @@
 # A helper on the machine that holds the disks
 
+**This is advanced, and optional.** Spool works with a library on a NAS across an ordinary network share. If Spool can run on the NAS itself, do that instead: it needs no helper.
+
 Spool runs on one machine and may keep part of its library on another, such as a NAS, which it reaches over a [network share](locations.md). Without help, everything it does to files there crosses the network: a download arrives at Spool's machine and is copied over, and a title moved between two of the NAS's own disks is read to Spool's machine and written back.
 
 A helper is a small Spool that runs on the NAS itself and does only the file work, on the NAS's own disks. The Spool you already have stays in charge: it holds the catalogue, makes every choice, and serves the web app and players. It tells the helper what to fetch and what goes where.
@@ -32,42 +34,25 @@ A helper is started with a list of folders and works only inside them. Every pat
 
 | Setting | Meaning |
 | --- | --- |
-| `SPOOL_HELPER_KEY` | Sent by Spool with every request. At least 16 characters. Nothing is answered without it. |
 | `SPOOL_HELPER_ROOTS` | Folders it may file into and move titles within, separated by colons. |
 | `SPOOL_HELPER_READ_ROOTS` | Folders it may read and copy from. It never writes to them, moves anything out of them or removes anything from them. |
 | `SPOOL_HELPER_DOWNLOADS` | The folder it downloads into. It clears away only finished downloads of its own there. |
-| `SPOOL_HELPER_GRANTS` | What it does for whoever holds the key: any of `see`, `play`, `work` and `make`, separated by commas. Left out, all four. Without `work` it downloads, files and moves nothing; without `play` it hands no file to a player. `make` is making compact versions on video hardware, which a NAS has none of; a machine started with `make` alone needs no folders at all. See [More machines to make them](compact.md#more-machines-to-make-them). |
+| `PUID`, `PGID`, `UMASK` | The user and group that own the media, as for Spool itself. |
+| `SPOOL_HELPER_GRANTS` | What it does for the Spool it is linked to: any of `see`, `play`, `work` and `make`, separated by commas. Left out, all four. Without `work` it downloads, files and moves nothing; without `play` it hands no file to a player. `make` is making compact versions on video hardware, which a NAS has none of; a machine started with `make` alone needs no folders at all. See [More machines to make them](compact.md#more-machines-to-make-them). |
 
 Mount a folder it should only read as read-only in the container as well, so that the system refuses a write whatever is asked.
 
-The helper keeps one file of its own, in `/data`: the Usenet servers and limits Spool gives it, so that downloads carry on after the helper restarts. It holds your Usenet passwords and is readable only by the helper's user.
+The helper keeps two small files of its own, in `/data`: its link, and the Usenet servers and limits Spool gives it, so that downloads carry on after the helper restarts. They hold the link's key and your Usenet passwords, and are readable only by the helper's user.
 
 ## Setting one up
 
 ### 1. Start the helper on the NAS
 
-It is the same container image as Spool, started with `helper`. [deploy/helper.compose.yaml](https://github.com/rewtraw/spool/blob/main/deploy/helper.compose.yaml) is the definition, for `docker compose` or for a custom app on TrueNAS SCALE:
+It is the same container image as Spool, started with `helper`. Save [deploy/helper.compose.yaml](https://github.com/rewtraw/spool/blob/main/deploy/helper.compose.yaml) on the NAS, change the lines marked CHANGE (the user that owns the media, and your folders), and start it:
 
-```yaml
-services:
-  spool-helper:
-    image: ghcr.io/rewtraw/spool:latest
-    command: ["helper"]
-    user: "568:568"                     # the user that owns the media
-    ports: ["7978:7979"]
-    environment:
-      SPOOL_HELPER_KEY: "a long random key"
-      SPOOL_HELPER_ROOTS: "/nas/movies:/nas/tv"
-      SPOOL_HELPER_READ_ROOTS: "/nas/archive-movies"
-      SPOOL_HELPER_DOWNLOADS: "/nas/downloads/spool"
-    volumes:
-      - spool-helper-data:/data
-      - /mnt/tank/movies:/nas/movies
-      - /mnt/tank/tv:/nas/tv
-      - /mnt/tank/downloads:/nas/downloads
-      - /mnt/archive/movies:/nas/archive-movies:ro
-volumes:
-  spool-helper-data:
+```sh
+docker compose -f helper.compose.yaml up -d
+docker logs spool-helper            # prints a code of eight digits
 ```
 
 **The folders may be named as you like in the container.** Spool does not go by their names: it finds which of its own mounted shares each one is. See [Where its disks are](#3-tell-spool-about-the-helper).
@@ -76,7 +61,7 @@ Put the downloads folder on the same dataset as the library if you can: a finish
 
 ### 2. Let Spool's machine see the downloads folder
 
-Spool reads what was downloaded before it files it: which file is the film, how long it runs, what is in it. So the helper's downloads folder has to be shared and mounted on Spool's machine, beside the library folders and under the name it has in the container (`/Volumes/nas/downloads` for the example above). Reading is enough; the share can be read-only.
+Spool reads what was downloaded before it files it: which file is the film, how long it runs, what is in it. So the helper's downloads folder has to be shared and mounted on Spool's machine, beside the library folders. Under which name does not matter. Reading is enough; the share can be read-only.
 
 ### 3. Tell Spool about the helper
 
@@ -86,15 +71,13 @@ Under Settings, Storage, choose **Link another Spool**:
 | --- | --- |
 | Name | What to call it, such as the NAS's name. |
 | Address | Where it answers, such as `http://nas:7978`. |
-| Code | The code the helper gave, if it was started without a key: see [Linking with a code](#linking-with-a-code). Choose **Link** beside it. |
-| Or its key | The key it was started with, if it was given one. |
-
-A key that was typed in is not shown again once saved, and is not handed back to the browser.
+| Code | The code in the helper's log. Choose **Link** beside it. See [Linking with a code](#linking-with-a-code). |
 
 **Where its disks are.** Spool and the helper see the same files under different names: a film is `/Volumes/nas/movies/Heat (1995)` to one and `/media/films/Heat (1995)` to the other. Spool finds which folder here is which folder there, and nothing is typed. The helper puts an empty file with a name nobody could guess in each folder it works in; Spool looks for those names among the shares mounted on its machine, and the folder with the mark in it is the same folder. The marks are taken away at once, and after half a minute if anything goes wrong. A folder the helper may only read is not written in, and is known by a file it holds.
 
 - **A folder is found once its share is mounted on Spool's machine.** Until then the link says which folder has not been found, and Spool looks again twice a minute. **Look again** under the link looks at once.
 - **Two folders here that answer to one there settle nothing,** and neither is taken: mount a share once.
+- **A folder the helper cannot write in** cannot be marked, and the link says so, with the user it runs as and what to change.
 - **What was found** is listed under the link, each folder with where it is on this machine. It is there to be read, not set.
 
 Every location whose folders lie in one of them is served by the helper, and the settings page lists it under the helper.
@@ -107,13 +90,13 @@ From then on, a download for a title on that location shows **On** and the helpe
 
 ### On TrueNAS SCALE
 
-The helper is a custom app. Under Apps, Discover Apps, the menu beside Custom App offers **Install via YAML**: give it a name and paste the definition, with your datasets and a key of your own. From a shell on the NAS the same thing is one call:
+The helper is a custom app. Under Apps, Discover Apps, the menu beside Custom App offers **Install via YAML**: give it a name and paste the definition, with your datasets. The code is in the app's log. From a shell on the NAS the same thing is one call:
 
 ```sh
 midclt call -job app.create '{"custom_app": true, "app_name": "spool-helper", "custom_compose_config_string": "<the definition>"}'
 ```
 
-Run it as the apps user (568), which is the user a share from TrueNAS usually maps everyone to, so that what the helper writes and what Spool writes across the share belong to the same owner. Share the helper's downloads folder over NFS, read-only, to the network Spool's machine is on.
+Leave `PUID` and `PGID` at 568, the apps user, which is the user a share from TrueNAS usually maps everyone to, so that what the helper writes and what Spool writes across the share belong to the same owner. Share the helper's downloads folder over NFS, read-only, to the network Spool's machine is on.
 
 ## Being found
 
@@ -128,7 +111,7 @@ A helper says on the home network that it is there, every few seconds, and Spool
 
 ## Linking with a code
 
-A helper can be started without a key. It then does nothing for anybody until it has been linked, and says in its log how:
+A helper does nothing for anybody until it has been linked, and says in its log how:
 
 ```
 this helper is not linked yet: in Spool, under Settings, Storage, link another Spool and type this code  code="4821 0937"
@@ -136,11 +119,11 @@ this helper is not linked yet: in Spool, under Settings, Storage, link another S
 
 Type that code into Spool, beside the helper's address, and choose **Link**. The two agree a key between themselves, the helper writes it down, Spool keeps the link at once, and from then on it is linked as if the key had been typed into both. The code is never sent, and neither is the key: each side sends the other one message made from the code, and only two that hold the same code come out with the same key.
 
-To choose the code yourself, start the helper with `SPOOL_LINK_CODE` set to eight digits or more, in place of `SPOOL_HELPER_KEY`. A code the helper makes up is a new one each time it starts.
+To choose the code yourself, start the helper with `SPOOL_LINK_CODE` set to eight digits or more, before it is linked. A code the helper makes up is a new one each time it starts.
 
 - **A wrong code** links nothing, and the helper takes five of them. After that it takes no code at all for ten minutes, the right one included, and for twice as long each time it happens again, up to a day. Starting it again with the same code does not give five more; starting it with a different code does. Anything on the network can use the tries up without knowing the code, which is why they come back.
-- **Once linked,** it takes no more codes. The key is in `link.json` in the helper's data folder, readable only by the helper. To link it afresh, stop it, delete that file, and start it again.
-- **A helper started with a key** is linked by that key and gives no code. Nothing changes for one that is set up this way already.
+- **Once linked,** it takes no more codes. The key is in `link.json` in the helper's data folder, readable only by the helper. To link it afresh, choose **Unlink** in Spool, under Settings, Storage: the helper is told, forgets the link and prints a new code. If the Spool it was linked to is gone, run `docker exec spool-helper spool relink`, restart the helper and read the new code.
+- **A key instead of a code.** `SPOOL_HELPER_KEY`, of 16 characters or more, starts a helper with a key of your choosing, for setups that are written down in files. Give Spool the same key. Such a helper prints no code, and is unlinked by changing the key.
 - **What the code does not do.** It settles a key without the key being copied. What the two then say to each other is as open to the network they are on as it was before: on a home network that is the choice made by not using TLS, and a link over the internet wants a private network such as Tailscale under it.
 
 ## Playing from the helper
@@ -193,11 +176,11 @@ The helper looks through four folders at a time; more wait their turn.
 
 **"Does not speak as this Spool does".** The two are too far apart in version to work together. Update both; see below.
 
-**"Downloads into a folder this machine should see and cannot".** The helper is usable for moves, and downloads run on Spool's machine until the helper's downloads folder is shared and mounted there under the name it has in the container. Spool looks again by itself every half minute.
+**"Downloads into a folder this machine should see and cannot".** The helper is usable for moves, and downloads run on Spool's machine until the helper's downloads folder is shared and mounted there. Spool looks again by itself every half minute.
 
 **"It does not see the folder where this machine does".** What Spool found for this folder no longer holds: a share has been mounted somewhere else, or another one put in its place. Choose **Look again** under the link.
 
-**The key is refused.** The key in Spool's settings is not the one the helper was started with. A helper answers nothing, not even what version it is, without its key.
+**The key is refused.** The helper has been linked afresh since, or was started with another key. Unlink it in Spool and link it again. A helper answers nothing, not even what version it is, without its key.
 
 ## Keeping the two in step
 

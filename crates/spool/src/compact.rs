@@ -202,14 +202,14 @@ impl How {
     }
 }
 
-/// Which ways of encoding the ffmpeg on this machine offers, best first. `software` is
-/// whether the processor may be used when the video hardware cannot do a file.
+/// Which ways of encoding the ffmpeg on this machine offers, best first: none at all when it
+/// has no video hardware Spool can use and `software` says the processor is not to be used.
 pub(crate) fn ways(tool: Option<&Path>, software: bool) -> Vec<How> {
     static HARDWARE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let Some(tool) = tool else { return vec![] };
     let hardware = *HARDWARE.get_or_init(|| std::process::Command::new(tool).args(["-hide_banner", "-encoders"]).output().ok().is_some_and(|o| String::from_utf8_lossy(&o.stdout).contains("hevc_videotoolbox")));
     let mut ways = if hardware { vec![How::Hardware, How::HardwareWrite] } else { vec![] };
-    if software || !hardware {
+    if software {
         ways.push(How::Software);
     }
     ways
@@ -309,12 +309,15 @@ impl App {
         ways(self.ffmpeg_path().as_deref(), self.settings.general().compact.software)
     }
 
-    /// What this machine makes compact versions with, in words.
-    pub fn compact_means(&self) -> &'static str {
+    /// What this machine makes compact versions with: "hardware", "software" or "none", and
+    /// the same in words.
+    pub fn compact_means(&self) -> (&'static str, &'static str) {
+        let slow = if cfg!(target_os = "macos") { "On this machine they are made by the processor, which is slow: its ffmpeg offers no video hardware." } else { "On this machine they are made by the processor, which is slow: hours for a film on a small NAS. Spool cannot use graphics hardware on Linux yet." };
         match (self.ffmpeg_path().is_some(), self.compact_ways().first()) {
-            (false, _) => "ffmpeg is not installed, so none can be made",
-            (true, Some(How::Hardware | How::HardwareWrite)) => "this machine's video hardware (VideoToolbox)",
-            _ => "the processor, which is slow: this machine's ffmpeg offers no video hardware",
+            (false, _) => ("none", "None can be made: ffmpeg is not installed."),
+            (true, Some(How::Hardware | How::HardwareWrite)) => ("hardware", "Made on this machine's video hardware."),
+            (true, Some(How::Software)) => ("software", slow),
+            (true, None) => ("none", "None are made on this machine: it has no video hardware Spool can use, and the processor is not to be used."),
         }
     }
 
@@ -354,6 +357,9 @@ impl App {
         let Some(info) = file.media_info.clone() else { bail!("its details have not been read, so it is not known what is in it") };
         if self.ffmpeg_path().is_none() {
             bail!("ffmpeg is not installed");
+        }
+        if self.compact_ways().is_empty() && !self.remotes().iter().any(|r| r.seen().make) {
+            bail!("{}", self.compact_means().1.trim_end_matches('.'));
         }
         let places = self.placement();
         let here = title.folder_of(file).to_string();
@@ -1058,7 +1064,8 @@ impl App {
         }
         let originals: u64 = made.iter().filter_map(|m| all.iter().find(|f| Some(f.id) == m.compact_of)).map(|f| f.size).sum();
         Ok(json!({
-            "means": self.compact_means(),
+            "means": self.compact_means().0,
+            "means_say": self.compact_means().1,
             "made": {"files": made.len(), "bytes": made.iter().map(|f| f.size).sum::<u64>(), "original_bytes": originals},
             "would": {"files": would, "bytes": bytes, "original_bytes": from, "running_secs": secs},
             "why_not": why_not,
@@ -1073,7 +1080,17 @@ impl App {
 /// frames made, at `fps` frames a second.
 pub(crate) async fn run(tool: &Path, args: &[String], fps: f64, done: &AtomicU64, speed: &AtomicU64, stop: &AtomicBool) -> Result<()> {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
-    let mut child = tokio::process::Command::new(tool).args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).kill_on_drop(true).spawn().context("starting ffmpeg")?;
+    let mut command = tokio::process::Command::new(tool);
+    command.args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).kill_on_drop(true);
+    // It takes hours, and gives way to everything else the machine has to do.
+    // SAFETY: setpriority only sets a number for the new process, and may be called there.
+    unsafe {
+        command.pre_exec(|| {
+            libc::setpriority(libc::PRIO_PROCESS, 0, 15);
+            Ok(())
+        });
+    }
+    let mut child = command.spawn().context("starting ffmpeg")?;
     let mut lines = BufReader::new(child.stdout.take().ok_or_else(|| anyhow!("no output from ffmpeg"))?).lines();
     let mut errors = child.stderr.take().ok_or_else(|| anyhow!("no output from ffmpeg"))?;
     let said = tokio::spawn(async move {

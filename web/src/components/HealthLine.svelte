@@ -14,13 +14,19 @@
     await act(() => api.post(`/tasks/${task}`), 'Started');
     setTimeout(() => ((running = false), onrun?.()), 3000);
   }
+  async function agree(fix: { path: string; question: string }) {
+    if (!confirm(fix.question)) return;
+    await act(() => api.post(fix.path), 'Done');
+    onrun?.();
+  }
 </script>
 
 <div class="check {c.state}">
   <span class="mark" role="img" aria-label={WORD[c.state]} title={WORD[c.state]}>{c.state === 'good' ? '✓' : c.state === 'off' ? '–' : '!'}</span>
   <div class="grow"><b>{name}</b><div class="line break">{c.line}</div></div>
   {#if c.fix?.go}<a class="btn small" href={c.fix.go.href} target={c.fix.go.href.startsWith('#') ? undefined : '_blank'} rel="noreferrer">{c.fix.go.label}</a>
-  {:else if c.fix?.run}<button class="btn small" type="button" disabled={running} onclick={() => run(c.fix.run.task)}>{running ? 'Started' : c.fix.run.label}</button>{/if}
+  {:else if c.fix?.run}<button class="btn small" type="button" disabled={running} onclick={() => run(c.fix.run.task)}>{running ? 'Started' : c.fix.run.label}</button>
+  {:else if c.fix?.ask}<button class="btn small" type="button" onclick={() => agree(c.fix.ask)}>{c.fix.ask.label}</button>{/if}
 </div>
 
 <style>

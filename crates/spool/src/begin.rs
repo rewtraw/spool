@@ -54,10 +54,47 @@ fn starting_places() -> Vec<PathBuf> {
     out
 }
 
-/// What is in a folder, for choosing one: the folders in it, how much room there is, whether
-/// Spool could use it, and where each part of a library would be if it were chosen. With no
-/// folder named, the places to start from.
-pub fn look_in(at: &str) -> Value {
+/// Which part of a library a folder is, when it is one part and not a place for the whole: by
+/// what it is called, or by what the folders in it look like.
+fn part_of_one(path: &Path, inside: &[String]) -> Option<&'static str> {
+    let holds_parts = KINDS.iter().any(|(_, _, names)| inside.iter().any(|i| names.contains(&i.to_lowercase().as_str()) && !is_apples(&path.join(i))));
+    if holds_parts || is_apples(path) {
+        return None;
+    }
+    let called = path.file_name()?.to_string_lossy().to_lowercase();
+    if let Some((setting, ..)) = KINDS.iter().find(|(_, _, names)| names.contains(&called.as_str())) {
+        return Some(setting);
+    }
+    // A folder of titles: most of the first few have seasons in them, or a year in their name
+    // or a film inside.
+    let some: Vec<&String> = inside.iter().take(12).collect();
+    let (mut films, mut series) = (0, 0);
+    for name in &some {
+        let within = folders_in(&path.join(name));
+        let season = |n: &String| {
+            let n = n.to_lowercase();
+            n.starts_with("season ") || n == "specials" || (n.starts_with('s') && n.len() <= 3 && n[1..].parse::<u32>().is_ok())
+        };
+        if within.iter().any(season) {
+            series += 1;
+        } else if name.trim_end().ends_with(')') && spool_core::parser::parse_movie_path(name).is_some_and(|m| m.year > 0)
+            || std::fs::read_dir(path.join(name)).into_iter().flatten().flatten().any(|e| spool_core::parser::is_video_file(&e.file_name().to_string_lossy()))
+        {
+            films += 1;
+        }
+    }
+    if some.len() < 2 || (films + series) * 2 <= some.len() {
+        return None;
+    }
+    Some(if series > films { "series_root" } else { "movie_root" })
+}
+
+/// What is in a folder, for choosing one: the folders in it, how much room there is, and where
+/// each part of a library would be if it were chosen, with whether Spool could use that. When
+/// the folder is itself the films, say, the other parts are looked for beside it; `whole` has
+/// it taken for the place of the whole library all the same. With no folder named, the places
+/// to start from.
+pub fn look_in(at: &str, whole: bool) -> Value {
     let at = at.trim();
     if at.is_empty() {
         return json!({"at": "", "folders": starting_places()});
@@ -65,18 +102,29 @@ pub fn look_in(at: &str) -> Value {
     let dir = if at == "/" { at } else { at.trim_end_matches('/') };
     let path = Path::new(dir);
     let inside = folders_in(path);
+    let part = part_of_one(path, &inside);
+    let is = part.filter(|_| !whole);
+    // Where the parts are looked for, and made.
+    let base = if is.is_some() { path.parent().unwrap_or(path) } else { path };
+    let around = if is.is_some() { folders_in(base) } else { inside.clone() };
     let mut plan = serde_json::Map::new();
     for (setting, made, names) in KINDS {
-        let there = names.iter().find_map(|n| inside.iter().find(|i| i.to_lowercase() == *n && !is_apples(&path.join(i))));
-        plan.insert(setting.to_string(), json!({"path": path.join(there.map_or(*made, String::as_str)), "there": there.is_some()}));
+        let there = if is == Some(*setting) { Some(path.to_path_buf()) } else { names.iter().find_map(|n| around.iter().find(|i| i.to_lowercase() == *n && !is_apples(&base.join(i)))).map(|n| base.join(n)) };
+        let at = there.clone().unwrap_or_else(|| base.join(made));
+        // It may be there and be one Spool may only read.
+        let problem = folder_problem(&at.to_string_lossy());
+        // Beside a folder that was chosen, one that is not there and cannot be made is left out.
+        let left_out = is.is_some() && there.is_none() && problem.is_some();
+        plan.insert(setting.to_string(), if left_out { json!({"path": null, "there": false, "problem": null}) } else { json!({"path": at, "there": there.is_some(), "problem": problem}) });
     }
     json!({
         "at": dir,
         "up": path.parent(),
         "folders": inside.iter().map(|n| path.join(n)).collect::<Vec<_>>(),
         "free": free_space(path),
-        // It may be there and be one Spool may only read.
         "problem": if path.is_dir() { folder_problem(dir) } else { Some(format!("{dir} is not there")) },
+        "part": part,
+        "is": is,
         "plan": plan,
     })
 }
@@ -224,19 +272,39 @@ mod tests {
             std::fs::create_dir(dir.path().join(d)).unwrap();
         }
         let at = dir.path().display().to_string();
-        let v = look_in(&format!("{at}/"));
+        let v = look_in(&format!("{at}/"), false);
         assert_eq!(v["folders"], json!([format!("{at}/films"), format!("{at}/TV")]));
-        assert_eq!((&v["plan"]["movie_root"], &v["plan"]["music_root"]), (&json!({"path": format!("{at}/films"), "there": true}), &json!({"path": format!("{at}/Music"), "there": false})));
+        assert_eq!((&v["plan"]["movie_root"], &v["plan"]["music_root"]), (&json!({"path": format!("{at}/films"), "there": true, "problem": null}), &json!({"path": format!("{at}/Music"), "there": false, "problem": null})));
         assert!(v["problem"].is_null() && v["free"].as_u64() > Some(0));
-        assert!(look_in("/no/such/place")["problem"].as_str().unwrap().contains("not there"));
+        assert!(look_in("/no/such/place", false)["problem"].as_str().unwrap().contains("not there"));
+    }
+
+    #[test]
+    fn a_folder_of_films_is_not_taken_for_a_place_to_put_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = |n: &str| dir.path().join(n).display().to_string();
+        for d in ["Movies/Heat (1995)", "tv/Severance/Season 01", "tv/Dark/Season 02", "stuff/Alien (1979)", "stuff/Ran (1985)"] {
+            std::fs::create_dir_all(p(d)).unwrap();
+        }
+        // By its name, with the series found beside it and the rest to be made there.
+        let v = look_in(&p("Movies"), false);
+        assert_eq!(v["is"], "movie_root");
+        assert_eq!((v["plan"]["movie_root"]["path"].as_str(), v["plan"]["series_root"]["path"].as_str(), v["plan"]["downloads_dir"]["path"].as_str()), (Some(p("Movies").as_str()), Some(p("tv").as_str()), Some(p("Downloads").as_str())));
+        // By what is in it.
+        assert_eq!(look_in(&p("stuff"), false)["is"], "movie_root");
+        assert_eq!(look_in(&p("tv"), false)["is"], "series_root");
+        // Unless someone knows better, and a place that holds the parts is the whole.
+        let v = look_in(&p("Movies"), true);
+        assert_eq!((v["is"].is_null(), v["plan"]["movie_root"]["path"].as_str()), (true, Some(p("Movies/Movies").as_str())));
+        assert!(look_in(&dir.path().display().to_string(), false)["is"].is_null());
     }
 
     #[test]
     fn the_tv_apps_own_folder_is_not_filed_in() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("TV/TV Library.tvlibrary")).unwrap();
-        let v = look_in(&dir.path().display().to_string());
-        assert_eq!(v["plan"]["series_root"], json!({"path": dir.path().join("TV Shows"), "there": false}));
+        let v = look_in(&dir.path().display().to_string(), false);
+        assert_eq!(v["plan"]["series_root"], json!({"path": dir.path().join("TV Shows"), "there": false, "problem": null}));
     }
 
     #[test]

@@ -8,6 +8,7 @@
   import Usenet from './Usenet.svelte';
   import Indexers from './Indexers.svelte';
   import Modules from './Modules.svelte';
+  import Reaching from './Reaching.svelte';
 
   // What is typed into the secrets, until saved. A secret left blank is kept; one cleared is
   // sent as null.
@@ -86,9 +87,10 @@
         <label class="check"><input type="checkbox" bind:checked={g.plex_on} /> Use Plex</label>
         <span class="hint">{g.plex_on ? 'Spool tells Plex when a folder changes, reads what Plex holds once an hour, and links each title to its page there.' : 'Off: nothing is asked of Plex and nothing from it is shown. Its address and token are kept.'}</span>
         <div class="cols">
-          <label class="field">Address<input class="input mono" bind:value={g.plex_url} placeholder="http://127.0.0.1:32400" disabled={!g.plex_on} /></label>
+          <label class="field">Address<input class="input mono" bind:value={g.plex_url} placeholder="http://192.168.1.10:32400" disabled={!g.plex_on} /></label>
           <Secret label="Token" set={set('plex_token')} bind:value={typed.plex_token} bind:cleared={cleared.plex_token} />
         </div>
+        <span class="hint">Plex says how to find the token in its help pages: search them for X-Plex-Token.</span>
         {#if g.plex_on && set('plex_token')}
           <label class="check"><input type="checkbox" bind:checked={g.plex_collections} /> Write Spool's collections into Plex</label>
           <span class="hint">Each title in a collection gets its name as a collection tag in Plex, beside any it has. Removing a tag in Plex is respected.</span>
@@ -137,6 +139,8 @@
     </form>
   {/if}
 
+  <Reaching />
+
   <fieldset class="card">
     <legend>AI access</legend>
     <p class="muted">Spool speaks the Model Context Protocol at <code>{mcpUrl}</code>, so an AI session can look things up, add titles, manage downloads and read the log. Deleting files always needs an explicit confirmation.</p>
@@ -149,5 +153,3 @@
   </fieldset>
 </div>
 
-<style>
-</style>

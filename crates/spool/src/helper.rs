@@ -95,6 +95,10 @@ impl Conf {
         if !self.key.is_empty() && self.key.len() < 16 {
             bail!("SPOOL_HELPER_KEY must be a key of at least 16 characters; the Spool that drives this helper is given the same one. Leave it out to link the two with a code instead");
         }
+        // The one the sample file used to come with, which everyone has read.
+        if self.key == "change-me-to-a-long-random-key" {
+            bail!("SPOOL_HELPER_KEY is still the one from the sample file, which anyone can read. Take the line out, and link the helper with the code it then prints here");
+        }
         if self.code.as_ref().is_some_and(|c| c.len() < pair::DIGITS) {
             bail!("SPOOL_LINK_CODE must have at least {} digits", pair::DIGITS);
         }
@@ -285,7 +289,7 @@ impl Helper {
             if pairing.resting_until > now() {
                 tracing::warn!(minutes = (pairing.resting_until - now()).div_ceil(60), "this helper has been given too many wrong codes and takes none for a while; start it with a new SPOOL_LINK_CODE to link it now");
             } else {
-                tracing::info!(code = %pair::shown(&code), "this helper is not linked yet: in Spool, under Settings, Library, link another Spool and type this code");
+                tracing::info!(code = %pair::shown(&code), "this helper is not linked yet: in Spool, under Settings, Storage, link another Spool and type this code");
             }
             pairing.code = Some(code);
         }
@@ -393,7 +397,7 @@ impl Helper {
     /// answered only to whoever holds the key; a file is handed to whoever holds a ticket.
     pub fn router(&self) -> Router {
         let play = Router::new().route("/link/play/v1/file", get(play)).route("/link/pair/v1/start", post(pair_start)).route("/link/pair/v1/finish", post(pair_finish)).with_state(self.clone());
-        let hello = Router::new().route("/link", get(hello)).layer(axum::middleware::from_fn_with_state(self.clone(), guard)).with_state(self.clone());
+        let hello = Router::new().route("/link", get(hello)).route("/link/pair/v1/forget", post(pair_forget)).layer(axum::middleware::from_fn_with_state(self.clone(), guard)).with_state(self.clone());
         play.merge(hello).merge(self.see()).merge(self.work()).merge(self.make())
     }
 
@@ -739,7 +743,7 @@ struct PairFinish {
 /// it ends in a link, and it is counted before it is answered.
 async fn pair_start(State(h): State<Helper>, Json(b): Json<PairStart>) -> R {
     if h.linked().is_some() {
-        return Err(Refused(StatusCode::CONFLICT, "this helper is linked already. One linked with a code is linked afresh by stopping it, deleting link.json from its data folder and starting it again; one started with a key is linked by that key".into()));
+        return Err(Refused(StatusCode::CONFLICT, "this helper is linked already. Unlink it in the Spool it is linked to; or, if that one is gone, run `spool relink` where the helper runs (in Docker, `docker exec spool-helper spool relink`), restart it, and use the new code in its log. One started with a key is linked by that key".into()));
     }
     let mut p = h.0.pairing.lock();
     let Some(code) = p.code.clone() else { return Err(Refused(StatusCode::CONFLICT, "this helper is not waiting to be linked".into())) };
@@ -782,6 +786,25 @@ async fn pair_finish(State(h): State<Helper>, Json(b): Json<PairFinish>) -> R {
     let _ = h.keep_tries(&code, &p);
     tracing::info!("this helper is linked to a Spool");
     Ok(Json(json!({"linked": true})))
+}
+
+/// Forget the Spool this is linked to, at its asking, and wait to be linked again with a new
+/// code. One started with a key stays linked by it, for that is not this end's to change.
+async fn pair_forget(State(h): State<Helper>) -> R {
+    let c = &h.0.conf;
+    if !c.key.is_empty() {
+        return Ok(Json(json!({"forgotten": false})));
+    }
+    let mut p = h.0.pairing.lock();
+    let kept = h.0.data_dir.join("link.json");
+    if kept.exists() {
+        std::fs::remove_file(&kept)?;
+    }
+    *h.0.linked.write() = None;
+    let code = c.code.clone().unwrap_or_else(pair::new_code);
+    tracing::info!(code = %pair::shown(&code), "this helper was unlinked: in Spool, under Settings, Storage, link another Spool and type this code");
+    *p = Pairing { code: Some(code), ..Default::default() };
+    Ok(Json(json!({"forgotten": true})))
 }
 
 /// Nothing is answered without the key, and the comparison takes the same time whatever is sent.
@@ -1020,7 +1043,12 @@ async fn marks(State(h): State<Helper>) -> R {
         let name = format!("{MARK}{}", pair::session());
         match std::fs::OpenOptions::new().write(true).create_new(true).open(folder.join(&name)) {
             Ok(_) => folders.push(json!({"there": folder, "name": name})),
-            Err(e) => tracing::warn!(folder = %folder.display(), error = %e, "could not mark the folder so that Spool can find it"),
+            // Told, for the Spool to say: from there it would look like a share not mounted.
+            Err(e) => {
+                tracing::warn!(folder = %folder.display(), error = %e, "could not mark the folder so that Spool can find it");
+                let why = crate::app::folder_problem(&folder.to_string_lossy()).unwrap_or_else(|| format!("{} cannot be written in ({e})", folder.display()));
+                folders.push(json!({"there": folder, "error": why}));
+            }
         }
     }
     for folder in &c.read_roots {
@@ -1213,7 +1241,11 @@ pub async fn serve(bind: &str, data_dir: &Path, mut conf: Conf) -> Result<()> {
         conf.downloads = data_dir.join("downloads");
     }
     for dir in [conf.downloads.join("incomplete"), conf.downloads.join("complete")] {
-        std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+        // It goes on without, and says why when Spool asks after its folders, which is where
+        // someone looks: one that stops and starts over and over only seems not to answer.
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            tracing::error!(folder = %dir.display(), error = %e, "the downloads folder cannot be made; nothing can be downloaded here until it can");
+        }
     }
     // A move cut short by a restart is forgotten, so what it had copied is cleared away.
     for root in &conf.roots {

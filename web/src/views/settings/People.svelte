@@ -1,14 +1,12 @@
 <script lang="ts">
-  // People: serving the library to players, and the people who play: an account for each,
-  // the players each is signed in on, what they have watched, and what they asked for.
+  // People: an account for each, the players each is signed in on, what they have watched and
+  // what they asked for; and serving the library to players.
   import { api } from '../../lib/api';
   import { act, app, toast } from '../../lib/state.svelte';
   import { ago, duration } from '../../lib/format';
-  import { copy } from '../../lib/save';
 
   import { conf, loadSettings, saveSettings } from '../../lib/settings.svelte';
   const general = $derived(conf.g);
-  let door = $state<any>(null);
   let people = $state<any>({ accounts: [], recent: [] });
   let asks = $state<any[]>([]);
   let fresh = $state({ name: '', password: '' });
@@ -23,7 +21,6 @@
   }
   async function load() {
     await loadSettings();
-    door = await api.get('/players').catch(() => null);
     await loadPeople();
   }
   load().catch(() => {});
@@ -32,26 +29,8 @@
     return () => clearInterval(timer);
   });
 
-  // The key a phone's shortcut gives Spool, at hand before Copy is pressed: a phone copies
-  // only in the moment of the press.
-  let key = $state('');
-  let showKey = $state(false);
-  api.get<{ key: string }>('/key').then((r) => (key = r.key)).catch(() => {});
-  function copyKey() {
-    if (key && copy(key)) toast('The key is copied. Paste it into the shortcut’s X-Api-Key header.');
-    else toast('It could not be copied: show it and copy it by hand.', 'error');
-  }
-
   async function saveDoor() {
     await saveSettings({ players_enabled: general.players_enabled });
-    // The players' door follows the settings within a few seconds.
-    setTimeout(load, 4000);
-  }
-  async function saveSharing() {
-    await saveSettings({ share_address: general.share_address.trim().replace(/\/+$/, '') });
-  }
-  async function saveHosts() {
-    await saveSettings({ hosts: general.hosts.trim() });
   }
   async function add() {
     if ((await act(() => api.post('/accounts', fresh), `${fresh.name.trim()} can sign in now`)) === undefined) return;
@@ -97,51 +76,7 @@
 </script>
 
 {#if general}
-  <form class="stack form" onsubmit={(e) => { e.preventDefault(); saveDoor(); }}>
-    <fieldset class="card">
-      <legend>Players</legend>
-      <p class="muted">Spool can serve the library to a player on a television or a phone, such as Infuse on Apple TV. It answers as a Jellyfin server would: the player shows Spool's posters and details, plays each file as it is, and tells Spool what has been watched. Nothing is converted, so the player has to be able to play the files itself.</p>
-      <label class="check"><input type="checkbox" bind:checked={general.players_enabled} /> Serve the library to players</label>
-      {#if general.players_enabled}
-        <p class="muted">In the player, add a media server of the Jellyfin kind. On the same network it should appear by itself as <b>Spool</b>; otherwise give it the address <code>{location.hostname}:{(door?.port ?? 8096)}</code>, and sign in as one of the people below. A player that shows a list of people to choose from is given their names.{#if door?.status}{' '}{door.status}{/if}</p>
-        <p class="muted">The same address in a browser, <a href="http://{location.hostname}:{(door?.port ?? 8096)}/" target="_blank" rel="noreferrer"><code>http://{location.hostname}:{(door?.port ?? 8096)}</code></a>, is where the people below ask for a film or a series the library has not got, and see when it is ready to play.</p>
-      {/if}
-      <div><button class="btn primary" type="submit">Save</button></div>
-    </fieldset>
-  </form>
-
-  <form class="stack form" onsubmit={(e) => { e.preventDefault(); saveSharing(); }}>
-    <fieldset class="card">
-      <legend>Sharing</legend>
-      <p class="muted">A channel's video, or a clip, can be given a link that plays it for anyone on the internet, without signing in, until it is no longer shared. Spool serves shared videos alone, from a door of their own on port <code>7980</code> that only this machine can reach; a tunnel, such as Cloudflare's, carries a public address to it. Nothing else of Spool can be reached that way.</p>
-      <label>Public address <input class="input" placeholder="https://v.example.com" bind:value={general.share_address} /></label>
-      <p class="faint small">Empty, nothing is shared. What is shared is listed under Shared.</p>
-      <div><button class="btn primary" type="submit">Save</button></div>
-    </fieldset>
-  </form>
-
-  <form class="stack form" onsubmit={(e) => { e.preventDefault(); saveHosts(); }}>
-    <fieldset class="card">
-      <legend>Names Spool answers to</legend>
-      <p class="muted">Its address and its names on this network always work. Behind a reverse proxy, or at a name of your own, give the name here; any other is refused, so that no web page can pass itself off as Spool.</p>
-      <label class="field">Other names<input class="input mono" placeholder="spool.example.com" bind:value={general.hosts} autocomplete="off" autocapitalize="none" /></label>
-      <div><button class="btn primary" type="submit">Save</button></div>
-    </fieldset>
-  </form>
-
   <div class="stack form">
-    <fieldset class="card">
-      <legend>Phone shortcut</legend>
-      <p class="muted">A shortcut on an iPhone or iPad sends Spool whatever is shared to it: a video on X or YouTube, a channel, an account. Spool fetches it and files it under its channel. Copy the key, then add the shortcut: it asks for the key once, and for this address, <code>{location.origin}</code>. After that, <b>Grab with Spool</b> is in the share sheet.</p>
-      <p class="faint small">The key lets whatever holds it run Spool: keep it in the shortcut and nowhere else. The phone has to reach this address, as over Tailscale.</p>
-      <div class="row wrap">
-        <button class="btn primary" type="button" onclick={copyKey}>Copy key</button>
-        <a class="btn" href="/grab-with-spool.shortcut" download="Grab with Spool.shortcut">Add the shortcut</a>
-        <button class="btn ghost" type="button" onclick={() => (showKey = !showKey)}>{showKey ? 'Hide' : 'Show'} key</button>
-        {#if showKey && key}<code class="mono small key">{key}</code>{/if}
-      </div>
-    </fieldset>
-
     <fieldset class="card">
       <legend>People</legend>
       <p class="muted">Everyone has an account of their own: a name and a password to sign in with, here in a browser and in a player alike. What each has watched, where they stopped and what comes next are theirs, and nobody else's change when they watch something. Someone who runs Spool can change everything here; anyone else can browse the library, mark what they have watched and ask for more.</p>
@@ -164,13 +99,13 @@
             <div class="row wrap">
               <button class="btn small" type="button" disabled={!edits[a.id].name.trim() || edits[a.id].name.trim() === a.name} onclick={() => change(a, { name: edits[a.id].name }, 'Renamed')}>Rename</button>
               <button class="btn small" type="button" disabled={!edits[a.id].password} onclick={() => change(a, { password: edits[a.id].password }, 'Password changed')}>Set password</button>
-              {#if a.has_password}<button class="btn small ghost" type="button" onclick={() => confirm(`Let ${a.name} sign in with no password?\n\nAnyone who can reach Spool and knows the name could then sign in as ${a.name}.`) && change(a, { password: '' }, 'Password removed')}>Remove password</button>{/if}
+              {#if a.has_password && !a.manages}<button class="btn small ghost" type="button" onclick={() => confirm(`Let ${a.name} sign in with no password?\n\nAnyone who can reach Spool and knows the name could then sign in as ${a.name}.`) && change(a, { password: '' }, 'Password removed')}>Remove password</button>{/if}
               <button class="btn small ghost" type="button" onclick={() => change(a, { enabled: !a.enabled }, a.enabled ? `${a.name} may no longer sign in` : `${a.name} may sign in again`)}>{a.enabled ? 'Stop sign-in' : 'Allow sign-in'}</button>
               {#if general.secrets?.plex_token && general.plex_on}<button class="btn small ghost" type="button" onclick={() => fromPlex(a)}>Bring watched from Plex</button>{/if}
               <span class="grow"></span>
               <button class="btn small ghost danger" type="button" onclick={() => remove(a)}>Remove {a.name}</button>
             </div>
-            <label class="check small"><input type="checkbox" checked={a.manages} onchange={(e) => change(a, { manages: e.currentTarget.checked }, e.currentTarget.checked ? `${a.name} runs Spool` : `${a.name} can watch and ask, and change nothing else`)} /> {a.name} runs Spool: settings, downloads and deleting</label>
+            <label class="check small"><input type="checkbox" checked={a.manages} disabled={!a.manages && !a.has_password} onchange={(e) => change(a, { manages: e.currentTarget.checked }, e.currentTarget.checked ? `${a.name} runs Spool` : `${a.name} can watch and ask, and change nothing else`)} /> {a.name} runs Spool: settings, downloads and deleting{#if !a.manages && !a.has_password}<span class="faint">&nbsp;(needs a password first)</span>{/if}</label>
             <label class="check small"><input type="checkbox" checked={a.adds} onchange={(e) => change(a, { adds: e.currentTarget.checked }, e.currentTarget.checked ? `What ${a.name} asks for is added at once` : `What ${a.name} asks for waits for you`)} /> Add what {a.name} asks for at once, without waiting for an answer</label>
             <label class="check small"><input type="checkbox" checked={a.compact_away} onchange={(e) => change(a, { compact_away: e.currentTarget.checked }, e.currentTarget.checked ? `Away from home, ${a.name} gets compact versions only` : `${a.name} gets everything, at home and away`)} /> Away from home, give {a.name} compact versions only</label>
             {#if a.compact_away}<p class="hint">{lacking ? `${lacking} have no compact version, and are hidden from ${a.name} while away.` : 'Everything has a compact version, so nothing is hidden.'} <a href="#/settings/preferences">Compact versions</a></p>{/if}
@@ -220,9 +155,23 @@
           {/each}
         </div>
       {:else}
-        <p class="muted">Nothing has been asked for. Anyone with an account can ask at the players' address in a browser.</p>
+        <p class="muted">Nothing has been asked for. The people above ask from <a href="/ask" target="_blank">this page</a>, which is in the menu of whoever only watches.</p>
       {/if}
     </fieldset>
+
+    <form onsubmit={(e) => { e.preventDefault(); saveDoor(); }}>
+      <fieldset class="card">
+        <legend>Players</legend>
+        <p class="muted">Spool can serve the library to a player on a television or a phone, such as Infuse on Apple TV. It answers as a Jellyfin server would: the player shows Spool's posters and details, plays each file as it is, and tells Spool what has been watched. Nothing is converted, so the player has to be able to play the files itself.</p>
+        <label class="check"><input type="checkbox" bind:checked={general.players_enabled} /> Serve the library to players</label>
+        {#if general.players_enabled}
+          <p class="muted">In the player, add a media server of the <b>Jellyfin</b> kind with the address <code>{location.host}</code>, and sign in as one of the people above. On the same network it may be listed by itself as <b>Spool</b>. Infuse is the player Spool is tried with; others that speak to Jellyfin may work.</p>
+          <p class="muted">Music apps that speak to Subsonic, such as Symfonium or Amperfy, use the same address and the same people. If one is refused, turn on its plain-password (legacy) sign-in.</p>
+          {#if !location.port && location.protocol === 'https:'}<p class="hint">This is the address of a proxy. A player at home does better with the machine's own.</p>{/if}
+        {/if}
+        <div><button class="btn primary" type="submit">Save</button></div>
+      </fieldset>
+    </form>
 
     <fieldset class="card">
       <legend>Lately</legend>
@@ -242,10 +191,3 @@
     </fieldset>
   </div>
 {/if}
-
-<style>
-  .key {
-    overflow-wrap: anywhere;
-    user-select: all;
-  }
-</style>

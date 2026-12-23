@@ -257,7 +257,7 @@ fn tree(dir: &Path) -> Vec<String> {
             let p = e.path();
             if p.is_dir() {
                 walk(base, &p, out);
-            } else {
+            } else if e.file_name() != ".spool-library" {
                 out.push(p.strip_prefix(base).unwrap().to_string_lossy().to_string());
             }
         }
@@ -2759,6 +2759,7 @@ async fn each_person_signs_in_as_themselves_and_keeps_what_they_watched() {
     let router = spool::api::router(w.app.clone());
     let mut movie = w.movie("Kept", 2011, "tt4444444");
     movie.path = w.root.join("Movies/Kept (2011)").to_string_lossy().to_string();
+    std::fs::create_dir_all(&movie.path).unwrap();
     w.app.db.save_title(&mut movie).unwrap();
     let file: MediaFile = serde_json::from_value(json!({"title_id": movie.id, "rel_path": "film.mkv", "size": 4, "quality": {"quality": "bluray-1080p"}})).unwrap();
     w.app.db.with(|c| c.execute("INSERT INTO files(title_id, rel_path, size, data) VALUES (?1, 'film.mkv', 4, ?2)", rusqlite::params![movie.id, serde_json::to_string(&file).unwrap()])).unwrap();
@@ -3268,7 +3269,7 @@ async fn a_second_location_is_brought_in_read_or_managed_and_left_alone_while_aw
     let row = listed(api.clone(), heat.id).await;
     assert_eq!((row["offline"].as_bool(), row["file_count"].as_u64()), (Some(true), Some(1)));
     let (_, status) = call(&api, "GET", "/api/status", Value::Null).await;
-    assert!(status["warnings"].as_array().unwrap().iter().any(|m| m.as_str().unwrap().starts_with("Elsewhere cannot be reached. Its 5 titles are offline")), "{status}");
+    assert!(status["warnings"].as_array().unwrap().iter().any(|m| m.as_str().unwrap().starts_with("Elsewhere cannot be reached: ") && m.as_str().unwrap().contains("Its 5 titles are offline")), "{status}");
     w.app.scan_all().await.unwrap();
     assert_eq!(w.app.db.files(heat.id).unwrap().len(), 1, "a file that cannot be seen is not a file that has gone");
     assert!(films(jf.clone(), token.clone()).await.is_empty(), "players are not offered what cannot be played");
@@ -4124,6 +4125,15 @@ async fn a_helper_is_linked_with_a_code_and_not_without() {
     serving.abort();
     // A new code is a new start.
     let (_helper, url, _serving) = start("helper-b", "1111 2222").await;
+    assert_eq!(pair(url.clone(), "1111 2222").await.0, 200);
+
+    // Unlinked here, it is unlinked there, and can be linked again at once.
+    let link = w.app.settings.general().links.iter().find(|l| l.url == url).unwrap().clone();
+    assert!(!link.play_near, "players are sent to it once someone says so");
+    let (status, said) = call(&api, "DELETE", &format!("/api/links/{}", link.id), Value::Null).await;
+    assert_eq!((status, said["told"].as_bool()), (200, Some(true)), "{said}");
+    assert!(!w.app.settings.general().links.iter().any(|l| l.id == link.id));
+    assert_eq!(http.get(format!("{url}/link")).bearer_auth(&link.key).send().await.unwrap().status().as_u16(), 401, "the old key is no key any more");
     assert_eq!(pair(url, "1111 2222").await.0, 200);
 }
 
@@ -5875,7 +5885,7 @@ async fn a_folder_that_is_not_there_is_refused_and_a_new_spool_has_profiles() {
     assert_eq!(call(&api, "PATCH", "/api/settings", json!({"locations": [{"id": 0, "movie_root": at("Films"), "series_root": at("TV Shows")}]})).await.0, 200);
     assert!(w.root.join("Films").is_dir());
     // Gone since: the list of what is needed says so.
-    std::fs::remove_dir(w.root.join("Films")).unwrap();
+    std::fs::remove_dir_all(w.root.join("Films")).unwrap();
     let (_, setup) = call(&api, "GET", "/api/setup", Value::Null).await;
     assert_eq!(setup["items"][0]["done"], false, "{setup}");
     assert_eq!(call(&api, "PATCH", "/api/settings", json!({"min_free_gb": 5})).await.0, 200, "and other settings can still be changed");
@@ -6110,7 +6120,7 @@ async fn a_new_spool_is_set_going_from_its_home_page() {
     let at = w.root.to_string_lossy().to_string();
     let (code, look) = call(&api, "GET", &format!("/api/folders?at={at}"), Value::Null).await;
     assert_eq!(code, 200, "{look}");
-    assert_eq!(look["plan"]["movie_root"], json!({"path": format!("{at}/Movies"), "there": true}), "{look}");
+    assert_eq!(look["plan"]["movie_root"], json!({"path": format!("{at}/Movies"), "there": true, "problem": null}), "{look}");
     assert_eq!(look["plan"]["video_root"]["there"], false);
 
     // An indexer is tried before it is saved, refusing at first.
@@ -6174,4 +6184,117 @@ async fn a_library_is_brought_from_radarr_though_its_paths_are_its_own() {
     let heat = w.app.db.titles(None).unwrap().into_iter().find(|t| t.title == "Heat").unwrap();
     assert_eq!(heat.path, format!("{here}/Heat (1995)"));
     assert!(w.app.paused(), "left paused, as Radarr may still be at work");
+}
+
+/// What a share or a disk leaves when it goes: its folder, with nothing in it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_library_whose_share_has_gone_is_not_taken_for_an_empty_one() {
+    let w = World::new(Mode::Active).await;
+    let movies = w.root.join("Movies");
+    let mut film = w.movie("Kept Safe", 2020, "tt7777771");
+    let folder = movies.join("Kept Safe (2020)");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("Kept Safe (2020).mkv"), b"a film").unwrap();
+    film.path = folder.to_string_lossy().to_string();
+    w.app.db.save_title(&mut film).unwrap();
+    let mut report = Default::default();
+    w.app.scan_title(film.id, &mut report).await.unwrap();
+    assert_eq!(w.app.db.files(film.id).unwrap().len(), 1);
+    let main = w.app.locations().remove(0);
+    assert!(w.app.check_location(&main) && w.app.volume_ok());
+    assert!(movies.join(".spool-library").is_file(), "the folder was given its mark");
+
+    // The mark thrown away by hand is no loss while the titles are there.
+    std::fs::remove_file(movies.join(".spool-library")).unwrap();
+    assert!(w.app.check_location(&main));
+    assert!(movies.join(".spool-library").is_file(), "and it is put back");
+
+    // Gone.
+    let away = w.root.join("away");
+    std::fs::rename(&movies, &away).unwrap();
+    std::fs::create_dir(&movies).unwrap();
+    assert!(w.app.scan_title(film.id, &mut report).await.is_err(), "looked at now, before it is known to have gone");
+    assert_eq!(w.app.db.files(film.id).unwrap().len(), 1, "the film is still on record");
+    assert!(!w.app.check_location(&main) && !w.app.volume_ok() && !w.app.title_online(&film));
+    let why = w.app.volume_problem().unwrap();
+    assert!(why.contains("not the folder Spool knows"), "{why}");
+    assert!(std::fs::read_dir(&movies).unwrap().next().is_none(), "nothing was written where it was");
+
+    // Back again.
+    std::fs::remove_dir(&movies).unwrap();
+    std::fs::rename(&away, &movies).unwrap();
+    assert!(w.app.check_location(&main) && w.app.volume_ok());
+    w.app.scan_title(film.id, &mut report).await.unwrap();
+    assert_eq!(w.app.db.files(film.id).unwrap().len(), 1);
+
+    // A new disk in its place is taken on someone's word.
+    std::fs::rename(&movies, &away).unwrap();
+    std::fs::create_dir(&movies).unwrap();
+    assert!(!w.app.check_location(&main));
+    w.app.trust_location(&main).unwrap();
+    assert!(w.app.volume_ok());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn players_and_asking_share_spools_own_address() {
+    use serde_json::{json, Value};
+    let w = World::new(Mode::Active).await;
+    let api = spool::api::router(w.app.clone());
+    let hash = |p: &str| spool::settings::hash_password(p).unwrap();
+    let me = w.app.db.accounts().unwrap().remove(0);
+    let mut mine = me.clone();
+    mine.password = hash("long enough");
+    w.app.db.save_account(&mine).unwrap();
+    w.app.db.add_account("Ada", &hash("her-own")).unwrap();
+    w.app.db.add_account("Kid", "").unwrap();
+    let ask = |method: &'static str, host: &'static str, uri: &'static str, body: Value, cookie: Option<String>| {
+        let api = api.clone();
+        async move {
+            use tower::ServiceExt;
+            let mut req = axum::http::Request::builder().method(method).uri(uri).header("host", host).header("content-type", "application/json");
+            if let Some(c) = cookie {
+                req = req.header("cookie", c);
+            }
+            let r = api.oneshot(req.body(axum::body::Body::from(body.to_string())).unwrap()).await.unwrap();
+            let (status, head) = (r.status().as_u16(), r.headers().clone());
+            let bytes = axum::body::to_bytes(r.into_body(), 1 << 22).await.unwrap();
+            (status, head, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null), String::from_utf8_lossy(&bytes).to_string())
+        }
+    };
+    // Players are not answered until they are to be; the page to ask from always is.
+    let (_, _, said, _) = ask("GET", "nas:7979", "/System/Info/Public", Value::Null, None).await;
+    assert!(said["ProductName"].is_null());
+    assert!(ask("GET", "nas:7979", "/ask", Value::Null, None).await.3.contains("Who is asking?"));
+    let mut g = w.app.settings.general();
+    (g.players_enabled, g.hosts) = (true, "spool.example.com".into());
+    w.app.settings.set_general(&g).unwrap();
+    let (status, _, said, _) = ask("GET", "nas:7979", "/System/Info/Public", Value::Null, None).await;
+    assert_eq!((status, said["ProductName"].as_str(), said["LocalAddress"].as_str()), (200, Some("Jellyfin Server"), Some("http://nas:7979")));
+    assert_eq!(ask("GET", "nas:7979", "/Items", Value::Null, None).await.0, 401);
+
+    // Who is here, and coming in by name alone, are for home, not for a name out in the world.
+    assert_eq!(ask("GET", "nas:7979", "/Users/Public", Value::Null, None).await.2.as_array().unwrap().len(), 3);
+    assert_eq!(ask("GET", "spool.example.com", "/Users/Public", Value::Null, None).await.2, json!([]));
+    let kid = json!({"Username": "Kid", "Pw": ""});
+    assert_eq!(ask("POST", "nas:7979", "/Users/AuthenticateByName", kid.clone(), None).await.0, 200);
+    assert_eq!(ask("POST", "spool.example.com", "/Users/AuthenticateByName", kid, None).await.0, 401);
+    assert_eq!(ask("POST", "spool.example.com", "/Users/AuthenticateByName", json!({"Username": "Ada", "Pw": "her-own"}), None).await.0, 200);
+
+    // Someone signed in to the web app who only watches is known on the page to ask from.
+    let (_, head, ..) = ask("POST", "nas:7979", "/api/login", json!({"name": "Ada", "password": "her-own"}), None).await;
+    let cookie = head["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
+    let (status, _, given, _) = ask("POST", "nas:7979", "/api/asking", json!({"device": "Browser on Mac"}), Some(cookie)).await;
+    assert_eq!((status, given["name"].as_str()), (200, Some("Ada")));
+    let (status, ..) = player(&api, "GET", "/spool/asks", given["token"].as_str(), Value::Null).await;
+    assert_eq!(status, 200);
+    assert_eq!(ask("POST", "nas:7979", "/api/asking", json!({}), None).await.0, 401);
+
+    // Nobody runs Spool without a password.
+    let key = w.app.settings.access().api_key;
+    let by = Some(("x-api-key", key.as_str()));
+    let kid = w.app.db.accounts().unwrap().into_iter().find(|a| a.name == "Kid").unwrap().id;
+    assert_eq!(call_as(&api, by, "PUT", &format!("/api/accounts/{kid}"), json!({"manages": true})).await.0, 409);
+    assert_eq!(call_as(&api, by, "PUT", &format!("/api/accounts/{kid}"), json!({"manages": true, "password": "of my own"})).await.0, 200);
+    assert_eq!(call_as(&api, by, "PUT", &format!("/api/accounts/{kid}"), json!({"password": ""})).await.0, 409);
+    assert_eq!(call_as(&api, by, "POST", "/api/accounts", json!({"name": "Eve", "manages": true})).await.0, 409);
 }

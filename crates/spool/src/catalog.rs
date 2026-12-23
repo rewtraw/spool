@@ -361,6 +361,15 @@ impl App {
         report.files_found += on_disk.len();
         let known: Vec<MediaFile> = self.db.files(id)?.into_iter().filter(|f| f.base.as_ref() == copy).collect();
 
+        // A share that has just gone leaves an empty folder, and every file would seem to be
+        // missing. Nothing is taken to be gone until the library folder is known to be there.
+        if known.iter().any(|f| !on_disk.iter().any(|v| v.rel == f.rel_path)) {
+            let (app, at) = (self.clone(), root.to_string_lossy().to_string());
+            if let Err(why) = tokio::task::spawn_blocking(move || app.folder_there(&at)).await? {
+                bail!("{why}. Nothing was taken to be missing");
+            }
+        }
+
         for f in &known {
             if !on_disk.iter().any(|v| v.rel == f.rel_path) {
                 self.db.with(|c| c.execute("DELETE FROM files WHERE id = ?1", [f.id]))?;

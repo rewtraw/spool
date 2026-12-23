@@ -38,6 +38,8 @@ pub enum State {
 pub enum Fix {
     Go { label: &'static str, href: String },
     Run { label: &'static str, task: String },
+    /// Something only a person can say, asked first.
+    Ask { label: &'static str, path: String, question: String },
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -224,7 +226,7 @@ impl App {
             let name = if l.name.is_empty() { "Library".to_string() } else { l.name.clone() };
             let here = titles.iter().filter(|t| l.holds(&t.path).is_some()).count();
             let (state, line) = if !online {
-                let why = if l.id == 0 { self.volume_problem() } else { None };
+                let why = if l.id == 0 { self.volume_problem() } else { self.location_why.lock().get(&l.id).filter(|w| !w.is_empty()).map(|w| format!("{w}. Its {} are offline until it returns.", many(here, "title"))) };
                 (State::Bad, why.unwrap_or_else(|| format!("It cannot be reached. Its {} are offline until it returns.", many(here, "title"))))
             } else if let Some(gone) = folders.iter().find(|f| !Path::new(f).is_dir()) {
                 (State::Bad, format!("{gone} is not there. Is its disk connected, or was it renamed?"))
@@ -234,7 +236,13 @@ impl App {
                 let free = crate::app::free_space(Path::new(&folders[0])).map(|b| format!(" · {} free", size(b))).unwrap_or_default();
                 (State::Good, format!("{}{free}{}", many(here, "title"), if l.manage { "" } else { " · only read" }))
             };
-            out.push(check(format!("location:{}", l.id), LIBRARY, name, state, line, go("See its folders", storage)));
+            // Only someone who knows can say that a folder with nothing of the library in it is right.
+            let fix = if !online && line.contains(crate::locations::MARK) {
+                Some(Fix::Ask { label: "It is the right folder", path: format!("/locations/{}/trust", l.id), question: format!("Is this really where {name} is now?\n\nIf its disk or share is only away, connect it instead: Spool carries on by itself. Say yes only if the folder was replaced, as by a new disk. Titles whose files are not in it will be taken to be missing when the library is next looked through.") })
+            } else {
+                go("See its folders", storage)
+            };
+            out.push(check(format!("location:{}", l.id), LIBRARY, name, state, line, fix));
         }
 
         // While the library's disk is away, the downloads folder on it is too, which is said above.
@@ -374,15 +382,16 @@ impl App {
 
     fn look_around(&self, out: &mut Vec<Check>) {
         let g = self.settings.general();
-        let status = self.player_status.lock().clone();
-        let (state, line) = if !g.players_enabled {
-            (State::Off, "Turned off.".to_string())
-        } else if status.contains("could not") {
-            (State::Bad, status)
-        } else {
-            (State::Good, if status.is_empty() { "Starting.".into() } else { status })
-        };
-        out.push(check("players", AROUND, "Players on televisions and phones", state, line, go("See its settings", "#/settings/people")));
+        let (state, line) = if g.players_enabled { (State::Good, "On, at the address Spool itself is opened at.") } else { (State::Off, "Turned off.") };
+        out.push(check("players", AROUND, "Players on televisions and phones", state, line, None));
+
+        // One made before a password was asked of everyone who runs Spool.
+        let accounts = self.db.accounts().unwrap_or_default();
+        if accounts.iter().any(|a| !a.password.is_empty()) && !self.settings.access().open {
+            for a in accounts.iter().filter(|a| a.enabled && a.manages && a.password.is_empty()) {
+                out.push(check(format!("account:{}", a.id), AROUND, a.name.clone(), State::Note, format!("{} runs Spool and has no password, so anyone on this network who knows the name can too.", a.name), go("Set a password", "#/settings/people")));
+            }
+        }
 
         for m in self.modules.iter() {
             let s = m.standing(self);

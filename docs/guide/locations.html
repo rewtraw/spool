@@ -106,7 +106,7 @@
     <aside class="side">
       <details open>
         <summary>Guides</summary>
-        <nav class="inner" aria-label="Guides"><a class="home" href="./">All guides</a><p>Start here</p><a href="getting-started.html">Getting started</a><a href="your-library.html">Your library</a><p>Using it</p><a class="on" aria-current="page" href="locations.html">More than one place</a><a class="sub" href="#managed-or-only-read">Managed, or only read</a><a class="sub" href="#adding-a-location">Adding a location</a><a class="sub" href="#bringing-in-what-is-already-there">Bringing in what is already there</a><a class="sub" href="#one-title-in-two-places">One title in two places</a><a class="sub" href="#moving-a-title-to-another-location">Moving a title to another location</a><a class="sub" href="#when-a-location-cannot-be-reached">When a location cannot be reached</a><a class="sub" href="#where-new-titles-go">Where new titles go</a><a class="sub" href="#mounting-a-share">Mounting a share</a><a class="sub" href="#limits">Limits</a><a href="helper.html">A helper on the NAS</a><a href="players.html">On a television</a><a href="plex.html">Beside Plex</a><a href="collections.html">Collections and anime</a><a href="compact.html">Compact versions</a><a href="videos.html">Videos and lists</a><a href="clips.html">Clips</a><a href="local-files.html">Files it recognises</a><a href="assistants.html">AI assistants</a><p>Reference</p><a href="api.html">The HTTP API</a><a href="architecture.html">How it is put together</a><a href="ideas.html">Ideas</a></nav>
+        <nav class="inner" aria-label="Guides"><a class="home" href="./">All guides</a><p>Start here</p><a href="getting-started.html">Getting started</a><a href="your-library.html">Your library</a><p>Using it</p><a class="on" aria-current="page" href="locations.html">More than one place</a><a class="sub" href="#managed-or-only-read">Managed, or only read</a><a class="sub" href="#adding-a-location">Adding a location</a><a class="sub" href="#bringing-in-what-is-already-there">Bringing in what is already there</a><a class="sub" href="#one-title-in-two-places">One title in two places</a><a class="sub" href="#moving-a-title-to-another-location">Moving a title to another location</a><a class="sub" href="#the-file-that-says-a-library-is-there">The file that says a library is there</a><a class="sub" href="#when-a-location-cannot-be-reached">When a location cannot be reached</a><a class="sub" href="#where-new-titles-go">Where new titles go</a><a class="sub" href="#mounting-a-share">Mounting a share</a><a class="sub" href="#limits">Limits</a><a href="helper.html">A helper on the NAS</a><a href="players.html">On a television</a><a href="plex.html">Beside Plex</a><a href="collections.html">Collections and anime</a><a href="compact.html">Compact versions</a><a href="videos.html">Videos and lists</a><a href="clips.html">Clips</a><a href="local-files.html">Files it recognises</a><a href="assistants.html">AI assistants</a><p>Reference</p><a href="api.html">The HTTP API</a><a href="architecture.html">How it is put together</a><a href="ideas.html">Ideas</a></nav>
       </details>
     </aside>
     <article>
@@ -249,6 +249,9 @@
 <p>A location Spool only reads gives nothing up. Moving a title off one copies it, and the original stays there as <a href="#one-title-in-two-places">a further copy</a>.</p>
 <p>A move is refused, with the reason, when the other location is away, is only read, has no room, or already has a folder of that name; and while the title has a download under way. Room is reckoned for the whole line: a title is refused when you ask if it would not fit once the titles ahead of it have arrived, so a batch does not run out of room halfway.</p>
 <p>The line of waiting titles is written down. If Spool is restarted, it clears away the half-made copy of the move that was interrupted and takes the line up again from that title.</p>
+<h2 id="the-file-that-says-a-library-is-there"><a href="#the-file-that-says-a-library-is-there">The file that says a library is there</a></h2>
+<p>Spool writes a small file called <code>.spool-library</code> in each folder of the library it may write in. When a disk is unplugged or a share is not mounted, its folder is often still there, empty, and looks like a library with nothing in it. With the file missing Spool knows better: it takes the folder to be away, and writes, records and downloads nothing until it is back. This goes for the main library as for the others.</p>
+<p>If you moved the library to a new disk without the file, or deleted it, Health says the folder is not the one it was and has a button, <strong>It is the right folder</strong>, that settles it. A folder that still holds the films Spool knows is recognised without asking.</p>
 <h2 id="when-a-location-cannot-be-reached"><a href="#when-a-location-cannot-be-reached">When a location cannot be reached</a></h2>
 <p>A NAS that is switched off, or a disk that is unplugged, takes its titles offline:</p>
 <ul>
@@ -256,7 +259,7 @@
 <li>They are not searched for, downloaded again or upgraded.</li>
 <li>Files that cannot be seen are not recorded as gone.</li>
 <li>Players are not offered them, so nothing fails to play.</li>
-<li>Status shows a notice naming the location.</li>
+<li>Health says which location it is and why it cannot be reached.</li>
 </ul>
 <p>When the location comes back, its titles come back with it. Nothing needs doing.</p>
 <p>Spool checks each location on a thread of its own with a short wait, because a network share that has gone can otherwise keep a program waiting for minutes. A location that was there and is slow to answer is taken to be busy, as a NAS is while it reads and writes large files, and stays online. It goes offline when it says it is gone, or after a minute and a half without an answer.</p>
@@ -279,7 +282,7 @@
 <h2 id="limits"><a href="#limits">Limits</a></h2>
 <ul>
 <li>New downloads for a title go to its own folder only. Copies elsewhere are found by looking through a location, not made by Spool.</li>
-<li>Looking through folders is offered for further locations, not for the main one. A main library comes in through <code>spool migrate</code> or from Plex; see <a href="your-library.html#bringing-in-a-library-you-already-have">Your library and what Spool does to it</a>.</li>
+<li>Radarr&#39;s and Sonarr&#39;s own records of a library come over from Home, or through <code>spool migrate</code>; see <a href="your-library.html#bringing-in-a-library-you-already-have">Your library and what Spool does to it</a>.</li>
 <li>Each location has its own recycle folder, so recycling never copies a file from one disk to another.</li>
 </ul>
 <nav class="around" aria-label="Other guides"><a class="prev" href="your-library.html"><span>Before</span>Your library and what Spool does to it</a><a class="next" href="helper.html"><span>Next</span>A helper on the machine that holds the disks</a></nav>

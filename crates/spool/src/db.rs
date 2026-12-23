@@ -839,6 +839,16 @@ impl Db {
         raw.map(|v| serde_json::from_str(&v).with_context(|| format!("the saved {key} settings"))).transpose()
     }
 
+    /// The folders of some titles with files that are kept under a library folder.
+    pub fn folders_with_files(&self, root: &str) -> Result<Vec<String>> {
+        let under = format!("{}/", root.trim_end_matches('/'));
+        self.with(|c| {
+            let mut s = c.prepare("SELECT path FROM titles t WHERE substr(path, 1, length(?1)) = ?1 AND EXISTS (SELECT 1 FROM files f WHERE f.title_id = t.id) ORDER BY id DESC LIMIT 200")?;
+            let rows = s.query_map([&under], |r| r.get(0))?;
+            rows.collect()
+        })
+    }
+
     pub fn set_setting<T: Serialize>(&self, key: &str, value: &T) -> Result<()> {
         let v = serde_json::to_string(value)?;
         self.with(|c| c.execute("INSERT INTO settings(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![key, v]))?;

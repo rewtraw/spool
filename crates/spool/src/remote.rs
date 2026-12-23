@@ -127,6 +127,8 @@ pub struct Remote {
     following: std::sync::atomic::AtomicBool,
     /// When the folders it is mounted under here were last looked for.
     sought: Mutex<Option<Instant>>,
+    /// Why a folder of its has no place here, when that is known, by its name there.
+    troubles: Mutex<HashMap<PathBuf, String>>,
     /// Its downloads as last reported, named and placed as this machine knows them.
     jobs: Mutex<Vec<JobStatus>>,
     /// Downloads handed over a moment ago, which a report already on its way back may not
@@ -242,7 +244,7 @@ impl Remote {
     fn new(conf: LinkConf) -> Remote {
         let http = reqwest::Client::builder().connect_timeout(Duration::from_secs(4)).build().expect("http client");
         let signer = Signer::new(&conf.key);
-        Remote { conf, http, signer, at: Mutex::new(None), tailnet: Mutex::new(None), following: Default::default(), sought: Mutex::new(None), jobs: Mutex::new(vec![]), fresh: Mutex::new(HashMap::new()), seen: Mutex::new(Seen::default()), make_rest: Mutex::new(None) }
+        Remote { conf, http, signer, at: Mutex::new(None), tailnet: Mutex::new(None), following: Default::default(), sought: Mutex::new(None), troubles: Default::default(), jobs: Mutex::new(vec![]), fresh: Mutex::new(HashMap::new()), seen: Mutex::new(Seen::default()), make_rest: Mutex::new(None) }
     }
 
     /// Where a player at this address can take a file from the linked machine itself: an
@@ -278,6 +280,12 @@ impl Remote {
             return player.iter().any(|p| tailnet::ours(*p));
         }
         player.iter().any(|p| Net::around(at).holds(*p))
+    }
+
+    /// Tell the machine it is linked to this Spool no longer, so that it can be linked again.
+    /// Whether it heard, and forgot.
+    pub async fn forget(&self) -> bool {
+        self.post("/link/pair/v1/forget", json!({}), Duration::from_secs(5)).await.is_ok_and(|said| said["forgotten"] == true)
     }
 
     pub fn seen(&self) -> Seen {
@@ -623,6 +631,10 @@ impl Remote {
                     next.problem = format!("{name}'s helper downloads into {}, which this machine should see at {} and cannot; share that folder and mount it, and until then downloads run here", complete.display(), here.display());
                 }
             }
+            None if self.troubles.lock().keys().any(|t| complete.starts_with(t)) => {
+                let why = self.troubles.lock().iter().find(|(t, _)| complete.starts_with(t)).map(|(_, w)| w.clone()).unwrap_or_default();
+                next.problem = format!("{name}'s helper cannot download, so downloads run here. {why}");
+            }
             None => next.problem = format!("{name}'s helper downloads into {}, which has not been found among the shares mounted on this machine. Share that folder and mount it here, and Spool finds it by itself; until then downloads run here", complete.display()),
         }
     }
@@ -851,13 +863,22 @@ impl App {
                 level = inside;
             }
             // A folder is found when exactly one here answers to it: two that do settle nothing.
-            marks.iter().zip(hits).filter_map(|(mark, hit)| match hit.as_slice() {
-                [here] => Some(Folder { here: here.to_string_lossy().to_string(), there: mark["there"].as_str()?.to_string() }),
-                _ => None,
-            }).collect::<Vec<Folder>>()
+            let (mut found, mut troubles) = (vec![], HashMap::new());
+            for (mark, hit) in marks.iter().zip(hits) {
+                let Some(there) = mark["there"].as_str() else { continue };
+                match (hit.as_slice(), mark["error"].as_str()) {
+                    ([here], _) => found.push(Folder { here: here.to_string_lossy().to_string(), there: there.to_string() }),
+                    (_, Some(why)) => drop(troubles.insert(PathBuf::from(there), format!("On that machine: {why}"))),
+                    ([], None) => {}
+                    (several, None) => drop(troubles.insert(PathBuf::from(there), format!("It was found {} times here, at {}. Mount its share once", several.len(), several.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(" and ")))),
+                }
+            }
+            (found, troubles)
         })
         .await
         .unwrap_or_default();
+        let (found, troubles) = found;
+        *r.troubles.lock() = troubles;
         let _ = r.post("/link/work/v1/marks/clear", json!({}), Duration::from_secs(10)).await;
         found
     }
@@ -865,7 +886,7 @@ impl App {
     /// Whether a link's folders want finding: it has none, or one of the other machine's
     /// folders has no place here.
     fn folders_wanted(r: &Remote) -> bool {
-        r.conf.folders.is_empty() || !r.unfound().is_empty() || r.seen().problem.contains("has not been found among the shares")
+        r.conf.folders.is_empty() || !r.unfound().is_empty() || r.seen().problem.contains("has not been found among the shares") || !r.troubles.lock().is_empty()
     }
 
     /// Find a link's folders when they want finding, keep them, and take the link up afresh
@@ -1240,7 +1261,7 @@ impl App {
                 let seen = r.seen();
                 let serves: Vec<String> = places.0.iter().filter(|p| [&p.0.movie_root, &p.0.series_root].into_iter().any(|root| !root.is_empty() && r.covers(Path::new(root)))).map(|p| p.0.name.clone()).collect();
                 let running = r.jobs().iter().filter(|j| !j.state.is_terminal() && j.state != JobState::Paused).count();
-                json!({"id": r.conf.id, "name": r.conf.name, "url": r.conf.url, "serves": serves, "downloads": running, "seen": seen, "at": *r.at.lock(), "tailnet": *r.tailnet.lock(), "folders": r.conf.folders, "unfound": r.unfound()})
+                json!({"id": r.conf.id, "name": r.conf.name, "url": r.conf.url, "serves": serves, "downloads": running, "seen": seen, "at": *r.at.lock(), "tailnet": *r.tailnet.lock(), "folders": r.conf.folders, "unfound": r.unfound(), "troubles": *r.troubles.lock()})
             })
             .collect()
     }

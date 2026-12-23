@@ -79,6 +79,7 @@
     <p class="muted">Ask for a film or a series to be added to the library. Who is asking?</p>
     <div id="people" class="people"></div>
     <form id="pass" class="pass" hidden>
+      <input id="who" class="input" type="text" placeholder="Name" autocomplete="username" autocapitalize="none" hidden>
       <input id="word" class="input" type="password" placeholder="Password" autocomplete="current-password">
       <button class="btn primary" type="submit">Sign in</button>
     </form>
@@ -152,7 +153,9 @@
     const people = await ask('GET', '/Users/Public').catch(() => []);
     const list = $('people');
     list.replaceChildren();
-    if (!people.length) { $('doorError').textContent = 'Nobody can sign in here yet.'; return; }
+    // At a public address nobody's name is given away: it is typed.
+    $('who').hidden = people.length > 0;
+    if (!people.length) { $('pass').hidden = false; return; }
     for (const p of people) {
       const b = el('button', 'btn person', p.Name);
       b.type = 'button'; b.setAttribute('aria-pressed', 'false');
@@ -166,7 +169,8 @@
     }
   }
   async function enter(word) {
-    if (!chosen) return;
+    if (!$('who').hidden) chosen = { Name: $('who').value.trim() };
+    if (!chosen?.Name) return;
     try {
       const r = await ask('POST', '/Users/AuthenticateByName', { Username: chosen.Name, Pw: word });
       token = r.AccessToken; name = r.User.Name;
@@ -230,7 +234,16 @@
   setInterval(() => { if (token && !document.hidden) mine(); }, 30000);
   document.addEventListener('visibilitychange', () => { if (token && !document.hidden) mine(); });
 
-  token ? room() : door();
+  // Someone signed in to Spool in this browser is known here already.
+  async function known() {
+    const r = await fetch('/api/asking', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ device: `Browser on ${on}` }) }).catch(() => null);
+    if (!r?.ok || !/json/.test(r.headers.get('content-type') || '')) return false;
+    const me = await r.json();
+    token = me.token; name = me.name;
+    store.set('spool-token', token); store.set('spool-name', name);
+    return true;
+  }
+  (async () => (token || (await known()) ? room() : door()))();
 })();
 </script>
 </body>

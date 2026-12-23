@@ -105,6 +105,14 @@ enum Command {
     },
     /// Write a consistent copy of the database.
     Backup { dest: PathBuf },
+    /// On a helper: forget the Spool it was linked to, so that it can be linked again with a
+    /// code. For when that Spool is gone; otherwise unlink it there.
+    Relink,
+    /// Give someone a new password, for when it has been forgotten, and say what it is.
+    Password {
+        /// The name they sign in with. Left out, the names there are are listed.
+        name: Option<String>,
+    },
     /// Pause Spool: nothing is searched for or fetched by itself, and downloads wait.
     Pause,
     /// Set Spool going again.
@@ -174,11 +182,12 @@ fn more_open_files() {
 /// Run Spool from the command line, with the modules it was built with (see
 /// [`crate::modules`]).
 pub fn run(modules: Modules) -> Result<()> {
-    tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(command(modules))
+    let cli = Cli::parse();
+    crate::user::settle(&data_dir(&cli))?;
+    tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(command(cli, modules))
 }
 
-async fn command(modules: Modules) -> Result<()> {
-    let cli = Cli::parse();
+async fn command(cli: Cli, modules: Modules) -> Result<()> {
     let log = LogWriter(own_log_file(&cli).map(|f| std::sync::Arc::new(std::sync::Mutex::new(f))));
     tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into())).with_target(false).with_writer(move || log.clone()).init();
     more_open_files();
@@ -204,10 +213,23 @@ async fn command(modules: Modules) -> Result<()> {
     if let Command::Helper { bind } = &cli.command {
         return crate::helper::serve(bind, &dir, crate::helper::Conf::from_env()?).await;
     }
-    let db = Db::open(&dir.join("spool.db"))?;
+    if let Command::Relink = &cli.command {
+        let kept = dir.join("link.json");
+        if !kept.exists() {
+            anyhow::bail!("this helper is not linked with a code: there is no {}", kept.display());
+        }
+        std::fs::remove_file(&kept)?;
+        println!("The link is forgotten. Restart the helper now, and it prints a new code in its log.");
+        return Ok(());
+    }
+    let at = dir.join("spool.db");
+    let db = match (Db::open(&at), crate::user::whose(&at)) {
+        (Err(e), Some(why)) => return Err(e.context(why)),
+        (db, _) => db?,
+    };
 
     match cli.command {
-        Command::Helper { .. } | Command::Clip { .. } => unreachable!("handled above"),
+        Command::Helper { .. } | Command::Clip { .. } | Command::Relink => unreachable!("handled above"),
         Command::Serve { bind } => {
             let app = App::start_with_modules(&dir, db, None, modules).await?;
             app.first_profiles()?;
@@ -364,6 +386,24 @@ async fn command(modules: Modules) -> Result<()> {
         Command::Backup { dest } => {
             db.backup(&dest)?;
             println!("Wrote {}", dest.display());
+        }
+        Command::Password { name } => {
+            let accounts = db.accounts()?;
+            // Without a name, whoever runs Spool, when that is one person.
+            let mut running = accounts.iter().filter(|a| a.manages);
+            let alone = running.next().filter(|_| running.next().is_none());
+            let meant = match name.as_deref() {
+                Some(n) => accounts.iter().find(|a| a.name.eq_ignore_ascii_case(n.trim())),
+                None => alone,
+            };
+            let Some(mut who) = meant.cloned() else {
+                let names = accounts.iter().map(|a| format!("  {}{}", a.name, if a.manages { " (runs Spool)" } else { "" })).collect::<Vec<_>>().join("\n");
+                anyhow::bail!("give the name of someone here, as in: spool password NAME\n{names}");
+            };
+            let word = crate::settings::new_key()[..16].as_bytes().chunks(4).map(|c| String::from_utf8_lossy(c).into_owned()).collect::<Vec<_>>().join("-");
+            (who.password, who.enabled) = (crate::settings::hash_password(&word)?, true);
+            db.save_account(&who)?;
+            println!("{} can sign in now with the password {word}\nChange it under Settings, People. Players signed in already stay signed in.", who.name);
         }
         command @ (Command::Pause | Command::Resume) => {
             let paused = matches!(command, Command::Pause);

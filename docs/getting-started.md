@@ -8,13 +8,13 @@ Spool runs on macOS and Linux, natively or in a container. It needs a Usenet pro
 
 ```sh
 curl -O https://raw.githubusercontent.com/rewtraw/spool/main/compose.yaml
-$EDITOR compose.yaml               # set the user and the path to your media
+$EDITOR compose.yaml               # change the lines marked CHANGE: your user, your media folder
 docker compose up -d               # http://localhost:7979
 ```
 
 It runs on Intel and ARM machines. To update, `docker compose pull && docker compose up -d`.
 
-The image carries the helper tools Spool calls. Everything Spool keeps lives in `/data`.
+The image carries the helper tools Spool calls. Everything Spool keeps lives in `/data`. `PUID` and `PGID` are the user and group that own your media, so that what Spool files belongs to them; `id` in a terminal says what yours are, and they can be changed later. `UMASK` is what is taken away from the permissions of what it makes.
 
 Mount the library and the downloads folder under one path. A finished download is then moved into the library, which takes no time, instead of being copied.
 
@@ -22,7 +22,7 @@ If Spool runs on one machine and the library is on a NAS, the NAS can run [a hel
 
 On **Unraid**, save [spool.xml](https://github.com/rewtraw/spool/blob/main/deploy/unraid/spool.xml) in `/boot/config/plugins/dockerMan/templates-user/`, then choose Spool under Docker, Add Container.
 
-On **TrueNAS SCALE**, add it as a custom app with the same settings as [compose.yaml](https://github.com/rewtraw/spool/blob/main/compose.yaml): port 7979, storage for `/data`, your media dataset at `/media`, and the apps user (568) as the user.
+On **TrueNAS SCALE**, add it as a custom app with the same settings as [compose.yaml](https://github.com/rewtraw/spool/blob/main/compose.yaml): port 7979, storage for `/data`, your media dataset at `/media`, and 568 for both `PUID` and `PGID`, which is the apps user.
 
 ### From source
 
@@ -43,10 +43,10 @@ Debian's and Ubuntu's `7zip` cannot open RAR archives. Spool unpacks the common 
 
 Open the web app. A new Spool first asks who runs it: a name, and a password of eight letters or more. Nothing else answers until that is done, so do it before anyone else can reach the address. Then Home shows what Spool needs, each a card that is done where it stands. Take them in any order, now or later; each is tried before it is kept, and folds away once it works:
 
-1. **Your library.** Look through the disks and choose a folder. Spool shows how much room it has and what it would use inside it: folders for films, series, music, audiobooks, videos and downloads that are there already are used as they are, and the others are made. Folders laid out some other way are given one by one under Settings, Storage. If the library is on a disk that can be unplugged, Spool works that out, and pauses while the disk is not there instead of writing somewhere else.
+1. **Your library.** Look through the disks and choose a folder. Spool shows how much room it has and what it would use inside it: folders for films, series, music, audiobooks, videos and downloads that are there already are used as they are, and the others are made. If the folder you choose is your films folder itself, Spool says so, and puts the rest beside it. Any part can be put elsewhere or left out before you agree. Films and series already there are counted, and Home offers to add them. If the library is on a disk that can be unplugged, Spool works that out, and pauses while the disk is not there instead of writing somewhere else.
 2. **A Usenet provider.** Choose it from the list or type its address, and give the username and password you have there. Spool signs in before saving them.
 3. **An indexer.** Its address and your API key, which is on your account page there.
-4. **Film details.** A free key from [themoviedb.org](https://www.themoviedb.org/settings/api). Films are looked up with it; series come from TVmaze, which needs none.
+4. **Film details.** A free key from [themoviedb.org](https://www.themoviedb.org/settings/api). Films are looked up with it; series come from TVmaze, which needs none. Films found on the disk before the key was given are looked up once it is.
 
 **Picture** chooses how good new titles should be, and how big. **Coming from Radarr or Sonarr?** brings a library over; see [below](#coming-from-radarr-sonarr-and-sabnzbd).
 
@@ -62,7 +62,7 @@ Settings has four tabs:
 | --- | --- |
 | Storage | Where the library is, on this machine and on linked ones, where downloads go, and how much room is kept free. |
 | Preferences | The household's language, subtitles, the quality profiles and the size to aim for, and compact versions. |
-| Connections | Usenet, indexers, TMDB, Plex, OpenSubtitles, books, signing in to video sites, and AI access. |
+| Connections | Usenet, indexers, TMDB, Plex, OpenSubtitles, books, signing in to video sites, sharing, names of its own, the phone shortcut, and AI access. |
 | People | Who signs in, the players each uses, what they have watched and asked for, and serving the library to players. |
 
 What Spool does by itself, with a button to do each now, is under Activity, Upkeep, beside how the library stands with Plex, the music folders. What is using the disks, and compact versions to make, are under Activity, Space.
@@ -75,7 +75,18 @@ Spool looks each minute, and signs in to the providers every few hours. **Try ev
 
 ## Reaching it by a name of its own
 
-Spool answers to its address and to its names on the local network. Behind a reverse proxy, or at a name such as `spool.example.com`, give it the name under Settings, People, **Names Spool answers to**, or set `SPOOL_HOSTS` where it runs (a list with commas). Any other name is refused, which stops a web page elsewhere from passing itself off as Spool. An account with no password cannot sign in to the web app that way.
+Spool answers to its address and to its names on the local network. Behind a reverse proxy, or at a name such as `spool.example.com`, give it the name under Settings, Connections, **Names Spool answers to**, or set `SPOOL_HOSTS` where it runs (a list with commas). Any other name is refused, which stops a web page elsewhere from passing itself off as Spool. An account with no password cannot sign in that way, in the web app or in a player, and players are not told who has an account.
+
+## A forgotten password
+
+Someone who runs Spool can give anyone else a new password under Settings, People. For the one who runs it, ask the machine itself:
+
+```sh
+docker exec -it spool spool password     # in Docker
+spool password                           # elsewhere, as the user Spool runs as
+```
+
+It makes a new one and prints it; change it under Settings, People once you are in. Give a name after it when more than one person runs Spool. Everyone who runs Spool has a password; someone who only watches may do without.
 
 ## Pausing it
 
@@ -145,6 +156,8 @@ spool shadow-report ...             # compare with Radarr's and Sonarr's history
 spool check-subtitles VIDEO SUBS    # is this subtitle file in time? --fix corrects it
 spool download x.nzb --out DIR      # run one NZB through the engine, outside the library
 spool backup DEST                   # write a consistent copy of the database
+spool password [NAME]               # give someone a new password
+spool relink                        # on a helper: forget its link, to link it again with a code
 ```
 
 ## Where Spool keeps its data
@@ -155,7 +168,7 @@ spool backup DEST                   # write a consistent copy of the database
 | Linux | `~/.local/share/spool` |
 | Container | `/data` |
 
-`--data-dir` or `SPOOL_DATA_DIR` puts it elsewhere. The folder holds the database, the saved NZBs, cached artwork, the log and a nightly backup. The database contains indexer keys and Usenet passwords. It is created readable only by its owner, and so are its backups. Settings, General, Connections can name a second folder on another disk for a copy of the backup.
+`--data-dir` or `SPOOL_DATA_DIR` puts it elsewhere. The folder holds the database, the saved NZBs, cached artwork, the log and a nightly backup. The database contains indexer keys and Usenet passwords. It is created readable only by its owner, and so are its backups. Settings, Storage can name a second folder on another disk for a copy of the backup.
 
 ## Next
 

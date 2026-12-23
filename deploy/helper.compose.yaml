@@ -1,31 +1,33 @@
 # Spool's helper: the same image as Spool, started with `helper`. It runs on the machine that
-# holds the disks, such as a NAS, and does file work there for a Spool elsewhere. See
-# docs/helper.md. This is the definition to give TrueNAS SCALE as a custom app, or to
-# `docker compose -f deploy/helper.compose.yaml up -d` anywhere else.
+# holds the disks, such as a NAS, and does file work there for a Spool elsewhere. It is an
+# extra: Spool works across a share without one. See docs/helper.md.
 #
-# Spool turns a path on its own machine into a path here by swapping the start of it, so the
-# folders are mounted in the container under the same names Spool's machine sees them by.
-# If Spool's machine mounts the NAS's shares as /Volumes/nas/movies, /Volumes/nas/tv and
-# /Volumes/nas/downloads, mount them here as /nas/movies, /nas/tv and /nas/downloads, and in
-# Spool's settings give the helper /Volumes/nas and /nas as the two folders.
+#   1. Change the lines marked CHANGE.
+#   2. docker compose -f helper.compose.yaml up -d
+#      (on TrueNAS SCALE, paste this file under Custom App, Install via YAML)
+#   3. docker logs spool-helper       prints a code
+#   4. In Spool: Settings, Storage, Link another Spool. Type this machine's address,
+#      http://nas:7978, and the code.
+#
+# The shares of these folders, the downloads one too, are mounted on Spool's machine. Under
+# which names does not matter: the two find out which folder is which by themselves.
 services:
   spool-helper:
     image: ghcr.io/rewtraw/spool:latest
+    container_name: spool-helper
     command: ["helper"]
     restart: unless-stopped
-    # The user that owns the media. On TrueNAS SCALE the apps user is 568:568.
-    user: "568:568"
     ports:
       - "7978:7979"
     # To be found by Spool without its address being typed, share the host's network: remove
     # `ports:` above, add `network_mode: host`, and say where to answer with SPOOL_BIND below.
     environment:
+      # CHANGE: the user and group that own the media. On TrueNAS SCALE, 568 and 568.
+      PUID: "568"
+      PGID: "568"
+      UMASK: "002"
       TZ: Etc/UTC
       # SPOOL_BIND: "0.0.0.0:7978"
-      # At least 16 characters; Spool is given the same one. `openssl rand -hex 24` makes one.
-      # Leave it out to link the two with a code instead: the helper prints one in its log,
-      # or takes the one given as SPOOL_LINK_CODE (eight digits or more).
-      SPOOL_HELPER_KEY: "change-me-to-a-long-random-key"
       # Folders it may file into and move titles within, separated by colons.
       SPOOL_HELPER_ROOTS: "/nas/movies:/nas/tv"
       # Folders it may read and copy from, and never changes. Mounted read-only below as well.
@@ -33,11 +35,10 @@ services:
       # Where it downloads to: a folder of its own. On the same dataset as the library, a
       # finished download is filed by renaming it; on another, by a copy within the NAS.
       SPOOL_HELPER_DOWNLOADS: "/nas/downloads/spool"
-      # What it does for whoever holds the key: see, play, work. All three unless said.
-      # SPOOL_HELPER_GRANTS: "see,play,work"
     volumes:
-      # Its own small state: the Usenet servers Spool gives it.
+      # Its own small state: its link, and the Usenet servers Spool gives it.
       - spool-helper-data:/data
+      # CHANGE the part before each colon.
       - /mnt/tank/movies:/nas/movies
       - /mnt/tank/tv:/nas/tv
       - /mnt/tank/downloads:/nas/downloads

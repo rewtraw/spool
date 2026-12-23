@@ -89,7 +89,11 @@ pub(crate) fn move_file(src: &Path, dst: &Path) -> Result<()> {
     }
     // Different volume: copy to a temporary name, check the size, then swap it in.
     let tmp = dst.with_extension(format!("{}.spool-partial", dst.extension().and_then(|e| e.to_str()).unwrap_or("tmp")));
-    let copied = std::fs::copy(src, &tmp).with_context(|| format!("copying to {}", tmp.display()))?;
+    let copied = std::fs::copy(src, &tmp).inspect_err(|_| {
+        // A full disk is not left fuller by the part that fitted.
+        let _ = std::fs::remove_file(&tmp);
+    });
+    let copied = copied.with_context(|| format!("copying to {}", tmp.display()))?;
     let expect = std::fs::metadata(src)?.len();
     if copied != expect {
         let _ = std::fs::remove_file(&tmp);
@@ -303,6 +307,10 @@ impl App {
             let Ok(op) = serde_json::from_str::<Operation>(&data) else { continue };
             // What a helper is to file waits for the helper, and is taken up when it answers.
             if self.remotes().iter().any(|r| r.covers(Path::new(&op.src)) && !r.seen().usable) {
+                continue;
+            }
+            // So does what is for a disk or a share that is not there.
+            if self.folder_there(&op.dst).is_err() {
                 continue;
             }
             match self.execute(id, &op) {
@@ -599,6 +607,14 @@ impl App {
         }
         if let Err(e) = self.ensure_title_path(&mut title) {
             return block(self, &mut acq, e.to_string());
+        }
+        // Looked at now, not as last found: nothing is filed into the empty folder a share leaves.
+        let (app, at) = (self.clone(), title.path.clone());
+        if let Err(why) = tokio::task::spawn_blocking(move || app.folder_there(&at)).await? {
+            acq.state = AcqState::Downloading;
+            acq.error = Some(format!("{why}; the import will be retried"));
+            self.db.save_acquisition(&mut acq)?;
+            return Ok(());
         }
         let ops = match self.plan(&acq, &title, &root, forced_episodes.as_deref()).await {
             Ok(ops) => ops,

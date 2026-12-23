@@ -8,7 +8,7 @@ For an AI assistant, use the [MCP endpoint](assistants.md) instead.
 
 While nobody has a password, the API answers only to its key, to `GET /api/session` (which then says `unclaimed`) and to `POST /api/claim`, which takes a `name` and a `password` of eight letters or more, makes them the person who runs Spool and signs that browser in. It works once.
 
-Spool answers to its address and to names only the local network can give it. A name of its own, such as `spool.example.com` behind a reverse proxy, is added under Settings, People (`hosts`) or in `SPOOL_HOSTS`; any other is refused with 421.
+Spool answers to its address and to names only the local network can give it. A name of its own, such as `spool.example.com` behind a reverse proxy, is added under Settings, Connections (`hosts`) or in `SPOOL_HOSTS`; any other is refused with 421.
 
 Once anyone has one, send Spool's key with each request:
 

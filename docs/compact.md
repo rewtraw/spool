@@ -38,7 +38,7 @@ A file is passed over when it is less than half again as big as its compact vers
 
 ## How long, and with what
 
-Spool uses ffmpeg, and the machine's video hardware where ffmpeg offers it. The settings tab says which it found.
+Spool uses ffmpeg, and the machine's video hardware where ffmpeg offers it. The settings say what this machine makes them with. ffmpeg runs at a low priority, so that it gives way to everything else the machine does.
 
 | Machine | From a 4K film on disc to 1080p | A two-hour film takes |
 | --- | --- | --- |
@@ -48,7 +48,7 @@ Spool uses ffmpeg, and the machine's video hardware where ffmpeg offers it. The 
 
 Measured on a Mac mini with an M4. The video hardware does the reading, the resizing and the writing, and the processor is left nearly idle; when it cannot read a file, Spool falls back to the processor for the reading, and then, if you allow it, for everything.
 
-On Linux Spool encodes on the processor.
+**On Linux, in Docker and on a NAS, Spool cannot use graphics hardware yet,** Intel's and NVIDIA's included, and makes them on the processor. That is slow: on a small NAS a film can take many hours. Spool says so before it puts a whole library in line. A Mac in the house can make them instead; see below.
 
 ## More machines to make them
 
@@ -81,7 +81,7 @@ Under Settings, Preferences, Compact versions.
 | Picture height | The picture is made to fit a screen this high: 1080 fits within 1920 by 1080. A picture that fits already is not made bigger. |
 | Picture, kilobits a second | 8,000 is a good 1080p. A two-hour film at 8,000 comes to about 8 GB; at 4,000, about 4 GB. |
 | Surround sound, kilobits a second | The rate for sound that has to be converted. 640 is the most Dolby Digital Plus is usually given. |
-| Use the processor when the video hardware cannot | Off, a file the hardware cannot do is reported and left. |
+| Use the processor when there is no video hardware for a file | Off, only video hardware is used, here or on a linked machine; a file it cannot do is reported and left, and a machine with none makes nothing. |
 | For titles on a location Spool only reads | Where their compact versions go. See below. |
 | Make one of whatever arrives | Puts each filed download in line. Turned off, takes them out again. |
 

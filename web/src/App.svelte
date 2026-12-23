@@ -60,9 +60,9 @@
     }
   }
 
-  // Someone who only watches has the library, and asks for more where players ask.
+  // Someone who only watches has the library, and a page to ask for more from.
   const shown = $derived(app.manages ? nav : nav.filter((n) => ['home', 'library', 'clips'].includes(n.id)));
-  const askAt = $derived(!app.manages && app.playersPort ? `http://${location.hostname}:${app.playersPort}/` : '');
+  const askAt = $derived(app.manages ? '' : '/ask');
 
   // A title, a collection, an album or a book is somewhere in the library.
   const active = $derived(['title', 'collection', 'album', 'book', 'wanted'].includes(route.view) ? 'library' : route.view);
@@ -106,6 +106,7 @@
       <label class="field">Password<input class="input" type="password" bind:value={password} autocomplete="current-password" /></label>
       {#if loginError}<p class="error">{loginError}</p>{/if}
       <button class="btn primary" type="submit">Sign in</button>
+      <details class="muted small"><summary>Forgotten your password?</summary><p>Someone who runs Spool can set a new one under Settings, People. If that is you, run <code>spool password {name.trim() || 'NAME'}</code> on the machine Spool runs on; with Docker, <code>docker exec spool spool password {name.trim() || 'NAME'}</code>.</p></details>
     </form>
   </main>
 {:else}

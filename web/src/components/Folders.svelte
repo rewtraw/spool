@@ -2,10 +2,13 @@
   // Choosing a folder on the machine Spool runs on, by looking through them rather than
   // typing a path. It says how much room each has, and what of a library is in it already.
   import { api } from '../lib/api';
+  import { untrack } from 'svelte';
   import { bytes } from '../lib/format';
 
   type Look = { at: string; up?: string | null; folders: string[]; free?: number; problem?: string | null; plan?: Record<string, { path: string; there: boolean }> };
-  let { onlook }: { onlook: (l: Look | null) => void } = $props();
+  // `start` is the folder to begin in; `whole` has a folder that is one part of a library taken
+  // for the place of all of it.
+  let { onlook, start = '', whole = false }: { onlook: (l: Look | null) => void; start?: string; whole?: boolean } = $props();
   let look = $state<Look | null>(null);
   let typed = $state('');
   let error = $state('');
@@ -15,7 +18,7 @@
     const mine = ++seq;
     error = '';
     try {
-      const r = await api.get<Look>(`/folders?at=${encodeURIComponent(at)}`);
+      const r = await api.get<Look>(`/folders?at=${encodeURIComponent(at)}${whole ? '&whole' : ''}`);
       if (mine !== seq) return;
       look = r;
       typed = r.at;
@@ -24,15 +27,21 @@
       if (mine === seq) error = e.message;
     }
   }
-  open('');
+  // One that is not there any more is no place to begin.
+  api.get<Look>(`/folders?at=${encodeURIComponent(untrack(() => start))}`).then((r) => open(r.folders.length || !r.problem ? r.at : '')).catch(() => open(''));
+  let was = untrack(() => whole);
+  $effect(() => {
+    if (whole !== was && look?.at) open(look.at);
+    was = whole;
+  });
   const name = (p: string) => (look?.at ? p.split('/').pop() : p);
 </script>
 
 <div class="folders">
-  <form class="row" onsubmit={(e) => { e.preventDefault(); open(typed); }}>
-    <input class="input mono grow" bind:value={typed} placeholder="Choose below, or type a path" aria-label="Folder" autocomplete="off" spellcheck="false" />
-    <button class="btn" type="submit">Open</button>
-  </form>
+  <div class="row">
+    <input class="input mono grow" bind:value={typed} placeholder="Choose below, or type a path" aria-label="Folder" autocomplete="off" spellcheck="false" onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); open(typed); } }} />
+    <button class="btn" type="button" onclick={() => open(typed)}>Open</button>
+  </div>
   {#if error}<p class="bad small" role="alert">{error}</p>{/if}
   {#if look}
     <ul>

@@ -71,8 +71,19 @@ fn taken(app: &App, name: &str, but: i64) -> Result<(), ApiError> {
     }
 }
 
+/// Whoever may change everything has a password, or anyone on the network who knew the name
+/// could.
+fn has_what_running_it_needs(app: &App, manages: bool, password: &str) -> Result<(), ApiError> {
+        let open = app.settings.access().open && !sign_in_required(&app.db.accounts()?);
+    match manages && password.is_empty() && !open {
+        true => Err(ApiError(StatusCode::CONFLICT, "someone who runs Spool has to have a password".into())),
+        false => Ok(()),
+    }
+}
+
 pub(super) async fn account_add(State(app): State<App>, Json(b): Json<AccountChange>) -> R<Value> {
     let name = named(b.name.as_deref().unwrap_or_default())?;
+    has_what_running_it_needs(&app, b.manages == Some(true), b.password.as_deref().unwrap_or_default())?;
     taken(&app, &name, 0)?;
     let id = app.db.add_account(&name, &hashed(b.password.as_deref().unwrap_or_default())?)?;
     if b.manages == Some(true) {
@@ -147,6 +158,18 @@ pub(super) async fn claim(State(app): State<App>, Json(b): Json<Value>) -> Resul
     Ok(([(header::SET_COOKIE, new_session(&app, id))], Json(json!({"ok": true}))).into_response())
 }
 
+/// Let the page where people ask for more know who is asking, when they are signed in here
+/// already: what it is given is what signing in there would have given it.
+pub(super) async fn asking(State(app): State<App>, who: Option<axum::Extension<Who>>, Json(b): Json<Value>) -> R<Value> {
+    let me = Who::of(who).account.map(|id| app.db.account(id)).transpose()?.flatten().ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "nobody is signed in".into()))?;
+    let now = crate::db::now();
+    let token = crate::settings::new_key()[..32].to_string();
+    let name: String = b["device"].as_str().unwrap_or("A browser").chars().take(60).collect();
+    app.db.add_device(&crate::models::Device { token: token.clone(), account_id: me.id, name, client: "Spool".into(), created_at: now, seen_at: now })?;
+    app.reload_players();
+    Ok(Json(json!({"token": token, "name": me.name})))
+}
+
 /// Change an account. A new password, or an account that may no longer sign in, signs its
 /// players and its browsers out: what they hold was given under what no longer stands. The
 /// browser that changed its own password stays in.
@@ -174,6 +197,9 @@ pub(super) async fn account_change(State(app): State<App>, headers: HeaderMap, P
     }
     if let Some(manages) = b.manages {
         a.manages = manages;
+    }
+    if b.manages == Some(true) || b.password.is_some() {
+        has_what_running_it_needs(&app, a.manages, &a.password)?;
     }
     someone_runs_it(&app, Some(&a), None)?;
     a_password_is_left(&app, Some(&a), None)?;

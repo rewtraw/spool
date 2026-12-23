@@ -117,15 +117,14 @@
 <p>Under Settings, People:</p>
 <ol>
 <li>Tick <strong>Serve the library to players</strong>.</li>
-<li>Leave the <strong>port</strong> at 8096 unless something else uses it. It is the one players expect.</li>
 <li>Save.</li>
 <li>Under <strong>People</strong>, add an account for each person who plays: a <strong>name</strong> and a <strong>password</strong>. It is the same one they sign in to the web app with.</li>
 </ol>
-<p>In a container, publish the port as well (<code>8096:8096</code>) and give the player the machine&#39;s address. Being found without an address relies on a broadcast on the local network, which reaches a container only when it shares the host&#39;s network.</p>
+<p>Players use the address you open Spool at: the machine&#39;s name or number, and port 7979. In a container, give the player that address. Being found without an address relies on a broadcast on the local network, which reaches a container only when it shares the host&#39;s network.</p>
 <h2 id="adding-it-in-infuse"><a href="#adding-it-in-infuse">Adding it in Infuse</a></h2>
 <ol>
 <li>In Infuse, add a share and choose <strong>Jellyfin</strong>.</li>
-<li>On the same network, Spool appears in the list by itself as <strong>Spool</strong>. If it does not, enter the address of the machine Spool runs on and port 8096.</li>
+<li>On the same network, Spool appears in the list by itself as <strong>Spool</strong>. If it does not, enter the address of the machine Spool runs on and port 7979.</li>
 <li>Sign in with the name and password of one of the people in the settings.</li>
 </ol>
 <p>If an Apple TV says an error occurred on a server it received through iCloud from another device, remove the server on the Apple TV and add it again there.</p>
@@ -152,10 +151,10 @@
 <p>Spool sends each file exactly as it is on disk. It does not transcode, so the player has to be able to play the file itself. Infuse plays nearly everything. For other players, a profile&#39;s &quot;Prefer what an Apple TV plays without conversion&quot; option steers downloads toward files that need no conversion.</p>
 <p>Because nothing is converted, a file&#39;s full bitrate has to fit through the network between Spool and the player. On a home network that is rarely a concern. Away from home it is the upload speed of the connection Spool sits behind that sets the limit.</p>
 <h2 id="away-from-home"><a href="#away-from-home">Away from home</a></h2>
-<p>Spool&#39;s door for players is plain HTTP with a simple sign-in. It is made for a private network. <strong>Do not forward the port from your router to the internet.</strong></p>
+<p>What Spool serves players is plain HTTP with a simple sign-in. It is made for a private network. <strong>Do not forward the port from your router to the internet.</strong></p>
 <p>To play away from home, put the player and the machine Spool runs on in the same private network:</p>
 <ul>
-<li><strong><a href="https://tailscale.com">Tailscale</a></strong> or another WireGuard network. Install it on both, and give the player the machine&#39;s name on that network and port 8096. This is the simplest way and works on Apple TV.</li>
+<li><strong><a href="https://tailscale.com">Tailscale</a></strong> or another WireGuard network. Install it on both, and give the player the machine&#39;s name on that network and port 7979. This is the simplest way and works on Apple TV.</li>
 <li><strong>A VPN into your home network</strong>, if your router offers one.</li>
 </ul>
 <p>Finding Spool by itself works only on the local network. Over a private network, enter the address by hand.</p>
@@ -190,7 +189,7 @@
 <li><strong>What it covers.</strong> Titles that Spool tracks and Plex has. It can be run again at any time, and brings only what is new.</li>
 </ul>
 <h2 id="asking-for-something"><a href="#asking-for-something">Asking for something</a></h2>
-<p>The players&#39; address, opened in a browser, is a page where the people who play ask for a film or a series the library has not got: <code>http://&lt;the machine&gt;:8096</code>. They choose who they are, give their password if the account has one, search by name and ask.</p>
+<p><code>/ask</code> at Spool&#39;s address, <code>http://&lt;the machine&gt;:7979/ask</code>, is a page where the people who play ask for a film or a series the library has not got. Someone who only watches also finds it in the menu, and signed in there is known here. Others choose who they are, give their password if the account has one, search by name and ask.</p>
 <ul>
 <li><strong>What is asked for waits</strong> under <strong>Asked for</strong> on Home and in Settings, People, with who asked. <strong>Add it</strong> adds it to the library and looks for it, as adding it under Discover would; <strong>Not this time</strong> turns it down.</li>
 <li><strong>Whoever asked sees how it stands</strong> on the same page: asked, on its way, ready to play, or not this time. A series is ready when its first episode is, and says how many it has.</li>

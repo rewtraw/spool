@@ -11,7 +11,7 @@
 #   SPOOL_LABEL          signing identifier, and the start of the LaunchAgent's label (default: local.spool)
 #   SPOOL_MAKER_BIND     address to listen on (default: 0.0.0.0:7978)
 #
-# The first time, it prints a code. In Spool, under Settings, Library, the machine is
+# The first time, it prints a code. In Spool, under Settings, Storage, the machine is
 # listed as found on the network: type the code there and the two are linked. After that
 # it is given films whenever its settings there say it may be.
 #

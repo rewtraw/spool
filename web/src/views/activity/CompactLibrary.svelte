@@ -30,7 +30,7 @@
   async function everything() {
     const w = report?.would;
     if (!w?.files) return;
-    if (!confirm(`Make ${w.files} compact ${w.files === 1 ? 'version' : 'versions'}?\n\nThey will take about ${bytes(w.bytes)} and are made one at a time in the background. The originals are not touched. The line can be cancelled at any time.`)) return;
+    if (!confirm(`Make ${w.files} compact ${w.files === 1 ? 'version' : 'versions'}?\n\nThey will take about ${bytes(w.bytes)} and are made one at a time in the background. The originals are not touched.${report.means === 'software' ? ` They are made by the processor, which can take longer than the film runs: with ${duration(w.running_secs)} of film, expect this machine to be busy for days.` : ''} The line can be cancelled at any time.`)) return;
     asking = true;
     const r = await act(() => api.post<any>('/compact/everything'));
     asking = false;

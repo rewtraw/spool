@@ -1,7 +1,10 @@
 # Spool in a container: the server, its web app, and the helper tools it calls.
 #
 #   docker build -t spool .
-#   docker run -p 7979:7979 -v spool-data:/data -v /path/to/media:/media spool
+#   docker run -p 7979:7979 -e PUID=1000 -e PGID=1000 -v spool-data:/data -v /path/to/media:/media spool
+#
+# It starts as root and at once becomes the user PUID and PGID name (crates/spool/src/user.rs).
+# Run as a user of its own with `user:`, it stays that one.
 #
 # deploy/helper.sh builds the binary itself, faster than a build in here could, and has this
 # put it in the same image: SPOOL_BINARY=prebuilt, with the folder holding it given as the

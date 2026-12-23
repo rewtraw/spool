@@ -19,7 +19,7 @@ pub fn reply(address: &str, id: &str) -> String {
     json!({"Address": address, "Id": id, "Name": super::SERVER_NAME, "EndpointAddress": null}).to_string()
 }
 
-pub async fn answer(app: App, port: u16) {
+pub async fn answer(app: App) {
     let socket = match UdpSocket::bind(("0.0.0.0", PORT)).await {
         Ok(s) => s,
         Err(e) => {
@@ -39,6 +39,7 @@ pub async fn answer(app: App, port: u16) {
         if !String::from_utf8_lossy(&buf[..n]).to_lowercase().contains("who is jellyfinserver?") {
             continue;
         }
+        let port = app.players_port();
         let Some(ip) = facing(peer).await else { continue };
         let _ = socket.send_to(reply(&format!("http://{ip}:{port}"), &super::server_id(&app)).as_bytes(), peer).await;
     }

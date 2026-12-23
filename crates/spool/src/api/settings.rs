@@ -177,6 +177,10 @@ pub(super) async fn patch_settings(State(app): State<App>, Json(mut change): Jso
     if g.links != old.links {
         app.sync_remotes();
     }
+    // Films on the disk could not be told apart without a key: they are looked at again with it.
+    if old.tmdb_api_key.is_empty() && !g.tmdb_api_key.is_empty() {
+        app.look_again_with_key();
+    }
     app.health_changed();
     app.modules.iter().filter(|m| told.iter().any(|t| t == m.id())).for_each(|m| m.sync(&app));
     Ok(Json(json!({"ok": true})).into_response())
@@ -194,6 +198,16 @@ fn settle(app: &App, old: &General, g: &mut General) -> Result<(), String> {
     if g.downloads_dir != old.downloads_dir && !g.downloads_dir.is_empty() {
         if let Some(why) = crate::app::folder_problem(&g.downloads_dir) {
             return Err(why);
+        }
+    }
+    // Given its folders one at a time, a new library has its downloads beside them, on the same
+    // disk, and not with Spool's own data.
+    let first = |l: &crate::settings::Location| [&l.movie_root, &l.series_root].into_iter().find(|r| !r.is_empty()).cloned();
+    if let (true, None, Some(root)) = (g.downloads_dir.is_empty(), first(&old.main()), g.locations.iter().find(|l| l.id == 0).and_then(first)) {
+        let beside = std::path::Path::new(&root).with_file_name("Downloads");
+        let at = beside.to_string_lossy().to_string();
+        if crate::app::folder_problem(&at).is_none() && (beside.is_dir() || std::fs::create_dir(&beside).is_ok()) {
+            g.downloads_dir = at;
         }
     }
     if let (Some(main), was) = (g.locations.iter().find(|l| l.id == 0), old.main()) {
@@ -405,8 +419,8 @@ pub(super) async fn health_check(State(app): State<App>) -> Json<crate::health::
 
 /// What is in a folder on this machine, for choosing where the library is.
 pub(super) async fn folders(Query(q): Query<HashMap<String, String>>) -> R<Value> {
-    let at = q.get("at").cloned().unwrap_or_default();
-    let look = tokio::task::spawn_blocking(move || crate::begin::look_in(&at));
+    let (at, whole) = (q.get("at").cloned().unwrap_or_default(), q.contains_key("whole"));
+    let look = tokio::task::spawn_blocking(move || crate::begin::look_in(&at, whole));
     match tokio::time::timeout(std::time::Duration::from_secs(15), look).await {
         Ok(v) => Ok(Json(v.map_err(anyhow::Error::from)?)),
         Err(_) => Err(ApiError(StatusCode::GATEWAY_TIMEOUT, "that folder's disk did not answer".into())),

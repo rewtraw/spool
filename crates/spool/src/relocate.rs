@@ -480,6 +480,10 @@ impl App {
                 bail!("{to_name} has {:.1} GB free and the title needs {:.1} GB", free as f64 / 1e9, total as f64 / 1e9);
             }
         }
+        let (app, at) = (self.clone(), target.to_string_lossy().to_string());
+        if let Err(why) = tokio::task::spawn_blocking(move || app.folder_there(&at)).await? {
+            bail!(why);
+        }
         let done = Arc::new(AtomicU64::new(0));
         // The flag made when the title was taken from the line is kept, so a move called off
         // while its folder was being read is still called off.

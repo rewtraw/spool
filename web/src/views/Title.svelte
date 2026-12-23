@@ -133,9 +133,9 @@
   // Infuse is on Apple devices only. A title the film source knows is opened in Infuse's own
   // library, which plays it from Spool's door signed in as its person, so what is watched and
   // where they stopped come back here. One it does not know is handed over by its address,
-  // from the players' door of whatever name this app was reached by, and is played on its own.
+  // at whatever name this app was reached by, and is played on its own.
   const apple = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
-  const infuseAt = (path?: string) => (apple && t?.play && path ? `infuse://x-callback-url/play?url=${encodeURIComponent(`http://${location.hostname}:${t.play.port}${path}`)}` : '');
+  const infuseAt = (path?: string) => (apple && t?.play && path ? `infuse://x-callback-url/play?url=${encodeURIComponent(`${location.origin}${path}`)}` : '');
   const infuse = $derived(apple && t?.play && t.tmdb_id ? `infuse://movie/${t.tmdb_id}?play` : infuseAt(t?.play?.path));
   const infuseEpisode = (e: Episode, f: MediaFile) => (apple && t?.play?.files?.[f.id] && t.tmdb_id ? `infuse://series/${t.tmdb_id}-${e.season}-${e.episode}?play` : infuseAt(t?.play?.files?.[f.id]));
   // An encode sends no events as it goes, so the page asks while one of this title's is in line.

@@ -39,7 +39,6 @@ export const app = $state({
   /** Whether sign-in is asked for, so whether signing out means anything. */
   signInRequired: false,
   /** The players' port, where someone who only watches asks for more. */
-  playersPort: null as number | null,
   toasts: [] as { id: number; text: string; kind: 'info' | 'error' }[],
 });
 
@@ -208,7 +207,6 @@ export async function boot() {
   app.me = session.me ?? null;
   app.manages = session.manages ?? true;
   app.signInRequired = !!session.required;
-  app.playersPort = session.players ?? null;
   api.get('/qualities').then(setQualities).catch(() => {});
   await Promise.all([loadStatus(), loadTitles(true), loadProfiles()]);
   connect();

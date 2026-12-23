@@ -248,8 +248,8 @@ impl App {
         tokio::spawn(async move {
             let mut volume_was_ok = true;
             loop {
-                app.watch_volume(&mut volume_was_ok);
                 app.watch_locations();
+                app.watch_volume(&mut volume_was_ok);
                 if app.volume_ok() {
                     app.watch_space();
                 }

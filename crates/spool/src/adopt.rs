@@ -172,6 +172,43 @@ struct Folder {
 }
 
 impl App {
+    /// Look through the main library again when the last look left things unrecognised, once
+    /// any look under way is over: films cannot be looked up without the key just given.
+    pub fn look_again_with_key(&self) {
+        let app = self.clone();
+        tokio::spawn(async move {
+            let running = || app.adoption.lock().as_ref().is_some_and(|a| a.running);
+            for _ in 0..3600 {
+                if !running() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
+            if app.adoption_of(0).is_some_and(|a| a.found.iter().any(|f| f.state == "unknown")) {
+                app.look_through(0);
+            }
+        });
+    }
+
+    /// Begin looking through a location, unless one is being looked through already.
+    pub fn look_through(&self, id: u32) {
+        {
+            // Marked as under way at once, so whoever asks next sees this look and not the last.
+            let mut now = self.adoption.lock();
+            if now.as_ref().is_some_and(|a| a.running) {
+                return;
+            }
+            *now = Some(Adoption { location: id, running: true, step: "looking".into(), ..Default::default() });
+        }
+        let app = self.clone();
+        tokio::spawn(async move {
+            if let Err(e) = app.adopt_look(id).await {
+                tracing::warn!(error = %e, "could not look through the location");
+                app.adoption_failed(&format!("{e:#}"));
+            }
+        });
+    }
+
     /// Note that work on a location has stopped short, so nothing is left looking busy.
     pub fn adoption_failed(&self, why: &str) {
         self.adoption_set(|a| {

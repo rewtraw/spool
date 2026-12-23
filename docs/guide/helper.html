@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>A helper on the machine that holds the disks · Spool</title>
-<meta name="description" content="Spool runs on one machine and may keep part of its library on another, such as a NAS, which it reaches over a network share. Without help, everything it does to files there crosses the network: a download arrives at Spool&amp;#39;s machine and is copied over, and a title moved between two of the NAS&amp;#39;s own disks is read to Spool&amp;#39;s machine and written back.">
+<meta name="description" content="This is advanced, and optional. Spool works with a library on a NAS across an ordinary network share. If Spool can run on the NAS itself, do that instead: it needs no helper.">
 <link rel="icon" href="../assets/mark.svg">
 <style>
   :root {
@@ -111,6 +111,7 @@
     </aside>
     <article>
 <h1>A helper on the machine that holds the disks</h1>
+<p><strong>This is advanced, and optional.</strong> Spool works with a library on a NAS across an ordinary network share. If Spool can run on the NAS itself, do that instead: it needs no helper.</p>
 <p>Spool runs on one machine and may keep part of its library on another, such as a NAS, which it reaches over a <a href="locations.html">network share</a>. Without help, everything it does to files there crosses the network: a download arrives at Spool&#39;s machine and is copied over, and a title moved between two of the NAS&#39;s own disks is read to Spool&#39;s machine and written back.</p>
 <p>A helper is a small Spool that runs on the NAS itself and does only the file work, on the NAS&#39;s own disks. The Spool you already have stays in charge: it holds the catalogue, makes every choice, and serves the web app and players. It tells the helper what to fetch and what goes where.</p>
 <p>This part of Spool is new. It is tested end to end, with a helper and a Spool in one test, and it runs on one real setup: a Mac driving a helper on TrueNAS SCALE, where a download arrives at the speed of the line and is in the library seconds after it is unpacked. A move carried out by the helper, and a helper restarted in the middle of one, have had no real use yet.</p>
@@ -172,10 +173,6 @@
 </tr>
 </thead>
 <tbody><tr>
-<td><code>SPOOL_HELPER_KEY</code></td>
-<td>Sent by Spool with every request. At least 16 characters. Nothing is answered without it.</td>
-</tr>
-<tr>
 <td><code>SPOOL_HELPER_ROOTS</code></td>
 <td>Folders it may file into and move titles within, separated by colons.</td>
 </tr>
@@ -188,39 +185,26 @@
 <td>The folder it downloads into. It clears away only finished downloads of its own there.</td>
 </tr>
 <tr>
+<td><code>PUID</code>, <code>PGID</code>, <code>UMASK</code></td>
+<td>The user and group that own the media, as for Spool itself.</td>
+</tr>
+<tr>
 <td><code>SPOOL_HELPER_GRANTS</code></td>
-<td>What it does for whoever holds the key: any of <code>see</code>, <code>play</code>, <code>work</code> and <code>make</code>, separated by commas. Left out, all four. Without <code>work</code> it downloads, files and moves nothing; without <code>play</code> it hands no file to a player. <code>make</code> is making compact versions on video hardware, which a NAS has none of; a machine started with <code>make</code> alone needs no folders at all. See <a href="compact.html#more-machines-to-make-them">More machines to make them</a>.</td>
+<td>What it does for the Spool it is linked to: any of <code>see</code>, <code>play</code>, <code>work</code> and <code>make</code>, separated by commas. Left out, all four. Without <code>work</code> it downloads, files and moves nothing; without <code>play</code> it hands no file to a player. <code>make</code> is making compact versions on video hardware, which a NAS has none of; a machine started with <code>make</code> alone needs no folders at all. See <a href="compact.html#more-machines-to-make-them">More machines to make them</a>.</td>
 </tr>
 </tbody></table></div>
 <p>Mount a folder it should only read as read-only in the container as well, so that the system refuses a write whatever is asked.</p>
-<p>The helper keeps one file of its own, in <code>/data</code>: the Usenet servers and limits Spool gives it, so that downloads carry on after the helper restarts. It holds your Usenet passwords and is readable only by the helper&#39;s user.</p>
+<p>The helper keeps two small files of its own, in <code>/data</code>: its link, and the Usenet servers and limits Spool gives it, so that downloads carry on after the helper restarts. They hold the link&#39;s key and your Usenet passwords, and are readable only by the helper&#39;s user.</p>
 <h2 id="setting-one-up"><a href="#setting-one-up">Setting one up</a></h2>
 <h3 id="1-start-the-helper-on-the-nas"><a href="#1-start-the-helper-on-the-nas">1. Start the helper on the NAS</a></h3>
-<p>It is the same container image as Spool, started with <code>helper</code>. <a href="https://github.com/rewtraw/spool/blob/main/deploy/helper.compose.yaml">deploy/helper.compose.yaml</a> is the definition, for <code>docker compose</code> or for a custom app on TrueNAS SCALE:</p>
-<pre><code class="language-yaml">services:
-  spool-helper:
-    image: ghcr.io/rewtraw/spool:latest
-    command: [&quot;helper&quot;]
-    user: &quot;568:568&quot;                     # the user that owns the media
-    ports: [&quot;7978:7979&quot;]
-    environment:
-      SPOOL_HELPER_KEY: &quot;a long random key&quot;
-      SPOOL_HELPER_ROOTS: &quot;/nas/movies:/nas/tv&quot;
-      SPOOL_HELPER_READ_ROOTS: &quot;/nas/archive-movies&quot;
-      SPOOL_HELPER_DOWNLOADS: &quot;/nas/downloads/spool&quot;
-    volumes:
-      - spool-helper-data:/data
-      - /mnt/tank/movies:/nas/movies
-      - /mnt/tank/tv:/nas/tv
-      - /mnt/tank/downloads:/nas/downloads
-      - /mnt/archive/movies:/nas/archive-movies:ro
-volumes:
-  spool-helper-data:
+<p>It is the same container image as Spool, started with <code>helper</code>. Save <a href="https://github.com/rewtraw/spool/blob/main/deploy/helper.compose.yaml">deploy/helper.compose.yaml</a> on the NAS, change the lines marked CHANGE (the user that owns the media, and your folders), and start it:</p>
+<pre><code class="language-sh">docker compose -f helper.compose.yaml up -d
+docker logs spool-helper            # prints a code of eight digits
 </code></pre>
 <p><strong>The folders may be named as you like in the container.</strong> Spool does not go by their names: it finds which of its own mounted shares each one is. See <a href="#3-tell-spool-about-the-helper">Where its disks are</a>.</p>
 <p>Put the downloads folder on the same dataset as the library if you can: a finished download is then filed by renaming it. On another dataset it is copied, inside the NAS.</p>
 <h3 id="2-let-spools-machine-see-the-downloads-folder"><a href="#2-let-spools-machine-see-the-downloads-folder">2. Let Spool&#39;s machine see the downloads folder</a></h3>
-<p>Spool reads what was downloaded before it files it: which file is the film, how long it runs, what is in it. So the helper&#39;s downloads folder has to be shared and mounted on Spool&#39;s machine, beside the library folders and under the name it has in the container (<code>/Volumes/nas/downloads</code> for the example above). Reading is enough; the share can be read-only.</p>
+<p>Spool reads what was downloaded before it files it: which file is the film, how long it runs, what is in it. So the helper&#39;s downloads folder has to be shared and mounted on Spool&#39;s machine, beside the library folders. Under which name does not matter. Reading is enough; the share can be read-only.</p>
 <h3 id="3-tell-spool-about-the-helper"><a href="#3-tell-spool-about-the-helper">3. Tell Spool about the helper</a></h3>
 <p>Under Settings, Storage, choose <strong>Link another Spool</strong>:</p>
 <div class="scroll"><table>
@@ -240,18 +224,14 @@ volumes:
 </tr>
 <tr>
 <td>Code</td>
-<td>The code the helper gave, if it was started without a key: see <a href="#linking-with-a-code">Linking with a code</a>. Choose <strong>Link</strong> beside it.</td>
-</tr>
-<tr>
-<td>Or its key</td>
-<td>The key it was started with, if it was given one.</td>
+<td>The code in the helper&#39;s log. Choose <strong>Link</strong> beside it. See <a href="#linking-with-a-code">Linking with a code</a>.</td>
 </tr>
 </tbody></table></div>
-<p>A key that was typed in is not shown again once saved, and is not handed back to the browser.</p>
 <p><strong>Where its disks are.</strong> Spool and the helper see the same files under different names: a film is <code>/Volumes/nas/movies/Heat (1995)</code> to one and <code>/media/films/Heat (1995)</code> to the other. Spool finds which folder here is which folder there, and nothing is typed. The helper puts an empty file with a name nobody could guess in each folder it works in; Spool looks for those names among the shares mounted on its machine, and the folder with the mark in it is the same folder. The marks are taken away at once, and after half a minute if anything goes wrong. A folder the helper may only read is not written in, and is known by a file it holds.</p>
 <ul>
 <li><strong>A folder is found once its share is mounted on Spool&#39;s machine.</strong> Until then the link says which folder has not been found, and Spool looks again twice a minute. <strong>Look again</strong> under the link looks at once.</li>
 <li><strong>Two folders here that answer to one there settle nothing,</strong> and neither is taken: mount a share once.</li>
+<li><strong>A folder the helper cannot write in</strong> cannot be marked, and the link says so, with the user it runs as and what to change.</li>
 <li><strong>What was found</strong> is listed under the link, each folder with where it is on this machine. It is there to be read, not set.</li>
 </ul>
 <p>Every location whose folders lie in one of them is served by the helper, and the settings page lists it under the helper.</p>
@@ -259,10 +239,10 @@ volumes:
 <p><strong>Check this location</strong>, on a location the helper serves, asks the helper whether it sees the same folder Spool does, and says whether Spool can see the helper&#39;s downloads. Anything that fails comes with what to do about it.</p>
 <p>From then on, a download for a title on that location shows <strong>On</strong> and the helper&#39;s name in Activity, and nothing appears in the downloads folder on Spool&#39;s own machine. The Linked Spools section of the settings shows, for each helper, whether it answers, which locations it serves, how many downloads it is running and how much room it has for them.</p>
 <h3 id="on-truenas-scale"><a href="#on-truenas-scale">On TrueNAS SCALE</a></h3>
-<p>The helper is a custom app. Under Apps, Discover Apps, the menu beside Custom App offers <strong>Install via YAML</strong>: give it a name and paste the definition, with your datasets and a key of your own. From a shell on the NAS the same thing is one call:</p>
+<p>The helper is a custom app. Under Apps, Discover Apps, the menu beside Custom App offers <strong>Install via YAML</strong>: give it a name and paste the definition, with your datasets. The code is in the app&#39;s log. From a shell on the NAS the same thing is one call:</p>
 <pre><code class="language-sh">midclt call -job app.create &#39;{&quot;custom_app&quot;: true, &quot;app_name&quot;: &quot;spool-helper&quot;, &quot;custom_compose_config_string&quot;: &quot;&lt;the definition&gt;&quot;}&#39;
 </code></pre>
-<p>Run it as the apps user (568), which is the user a share from TrueNAS usually maps everyone to, so that what the helper writes and what Spool writes across the share belong to the same owner. Share the helper&#39;s downloads folder over NFS, read-only, to the network Spool&#39;s machine is on.</p>
+<p>Leave <code>PUID</code> and <code>PGID</code> at 568, the apps user, which is the user a share from TrueNAS usually maps everyone to, so that what the helper writes and what Spool writes across the share belong to the same owner. Share the helper&#39;s downloads folder over NFS, read-only, to the network Spool&#39;s machine is on.</p>
 <h2 id="being-found"><a href="#being-found">Being found</a></h2>
 <p>A helper says on the home network that it is there, every few seconds, and Spool lists the ones it hears under Settings, Storage, as <strong>Found on this network</strong>, each with its address and whether it is waiting to be linked. <strong>Link it</strong> starts a link with the name and address filled in; the code or the key is still yours to give.</p>
 <ul>
@@ -274,15 +254,15 @@ volumes:
 <li><strong>One that stops saying so</strong> drops off the list in twenty seconds.</li>
 </ul>
 <h2 id="linking-with-a-code"><a href="#linking-with-a-code">Linking with a code</a></h2>
-<p>A helper can be started without a key. It then does nothing for anybody until it has been linked, and says in its log how:</p>
+<p>A helper does nothing for anybody until it has been linked, and says in its log how:</p>
 <pre><code>this helper is not linked yet: in Spool, under Settings, Storage, link another Spool and type this code  code=&quot;4821 0937&quot;
 </code></pre>
 <p>Type that code into Spool, beside the helper&#39;s address, and choose <strong>Link</strong>. The two agree a key between themselves, the helper writes it down, Spool keeps the link at once, and from then on it is linked as if the key had been typed into both. The code is never sent, and neither is the key: each side sends the other one message made from the code, and only two that hold the same code come out with the same key.</p>
-<p>To choose the code yourself, start the helper with <code>SPOOL_LINK_CODE</code> set to eight digits or more, in place of <code>SPOOL_HELPER_KEY</code>. A code the helper makes up is a new one each time it starts.</p>
+<p>To choose the code yourself, start the helper with <code>SPOOL_LINK_CODE</code> set to eight digits or more, before it is linked. A code the helper makes up is a new one each time it starts.</p>
 <ul>
 <li><strong>A wrong code</strong> links nothing, and the helper takes five of them. After that it takes no code at all for ten minutes, the right one included, and for twice as long each time it happens again, up to a day. Starting it again with the same code does not give five more; starting it with a different code does. Anything on the network can use the tries up without knowing the code, which is why they come back.</li>
-<li><strong>Once linked,</strong> it takes no more codes. The key is in <code>link.json</code> in the helper&#39;s data folder, readable only by the helper. To link it afresh, stop it, delete that file, and start it again.</li>
-<li><strong>A helper started with a key</strong> is linked by that key and gives no code. Nothing changes for one that is set up this way already.</li>
+<li><strong>Once linked,</strong> it takes no more codes. The key is in <code>link.json</code> in the helper&#39;s data folder, readable only by the helper. To link it afresh, choose <strong>Unlink</strong> in Spool, under Settings, Storage: the helper is told, forgets the link and prints a new code. If the Spool it was linked to is gone, run <code>docker exec spool-helper spool relink</code>, restart the helper and read the new code.</li>
+<li><strong>A key instead of a code.</strong> <code>SPOOL_HELPER_KEY</code>, of 16 characters or more, starts a helper with a key of your choosing, for setups that are written down in files. Give Spool the same key. Such a helper prints no code, and is unlinked by changing the key.</li>
 <li><strong>What the code does not do.</strong> It settles a key without the key being copied. What the two then say to each other is as open to the network they are on as it was before: on a home network that is the choice made by not using TLS, and a link over the internet wants a private network such as Tailscale under it.</li>
 </ul>
 <h2 id="playing-from-the-helper"><a href="#playing-from-the-helper">Playing from the helper</a></h2>
@@ -316,9 +296,9 @@ volumes:
 <h2 id="when-it-does-not-connect"><a href="#when-it-does-not-connect">When it does not connect</a></h2>
 <p><strong>&quot;The helper did not answer&quot;, and Spool runs on a Mac.</strong> macOS asks before a program may reach other machines on the local network, and a Spool started as a service has nobody to ask: the request is refused without a word. Under System Settings, Privacy &amp; Security, Local Network, turn on <strong>spool</strong>. The sign is that the helper answers <code>curl</code> from a shell on the same Mac and not Spool. Sign the program with a stable identity, as for <a href="getting-started.html#running-it-as-a-service">a removable disk</a>, or macOS takes each new build for a new program and the permission has to be given again.</p>
 <p><strong>&quot;Does not speak as this Spool does&quot;.</strong> The two are too far apart in version to work together. Update both; see below.</p>
-<p><strong>&quot;Downloads into a folder this machine should see and cannot&quot;.</strong> The helper is usable for moves, and downloads run on Spool&#39;s machine until the helper&#39;s downloads folder is shared and mounted there under the name it has in the container. Spool looks again by itself every half minute.</p>
+<p><strong>&quot;Downloads into a folder this machine should see and cannot&quot;.</strong> The helper is usable for moves, and downloads run on Spool&#39;s machine until the helper&#39;s downloads folder is shared and mounted there. Spool looks again by itself every half minute.</p>
 <p><strong>&quot;It does not see the folder where this machine does&quot;.</strong> What Spool found for this folder no longer holds: a share has been mounted somewhere else, or another one put in its place. Choose <strong>Look again</strong> under the link.</p>
-<p><strong>The key is refused.</strong> The key in Spool&#39;s settings is not the one the helper was started with. A helper answers nothing, not even what version it is, without its key.</p>
+<p><strong>The key is refused.</strong> The helper has been linked afresh since, or was started with another key. Unlink it in Spool and link it again. A helper answers nothing, not even what version it is, without its key.</p>
 <h2 id="keeping-the-two-in-step"><a href="#keeping-the-two-in-step">Keeping the two in step</a></h2>
 <p>Spool and a helper settle what they both understand when they connect. Each kind of thing a helper does, work and playing, is spoken in versions of its own, and the two use the newest they share. So a helper a release or two behind Spool goes on doing whatever both still understand, and the settings page says what that is. A helper from before this was so has the work and nothing else, as it always did.</p>
 <p>Update the two together when you can. If they have no version of the work in common, Spool leaves the helper unused and says so in a notice.</p>

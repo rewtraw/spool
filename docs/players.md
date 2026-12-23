@@ -9,16 +9,15 @@ It is tested with [Infuse](https://firecore.com/infuse) on Apple TV and iPhone. 
 Under Settings, People:
 
 1. Tick **Serve the library to players**.
-2. Leave the **port** at 8096 unless something else uses it. It is the one players expect.
-3. Save.
-4. Under **People**, add an account for each person who plays: a **name** and a **password**. It is the same one they sign in to the web app with.
+2. Save.
+3. Under **People**, add an account for each person who plays: a **name** and a **password**. It is the same one they sign in to the web app with.
 
-In a container, publish the port as well (`8096:8096`) and give the player the machine's address. Being found without an address relies on a broadcast on the local network, which reaches a container only when it shares the host's network.
+Players use the address you open Spool at: the machine's name or number, and port 7979. In a container, give the player that address. Being found without an address relies on a broadcast on the local network, which reaches a container only when it shares the host's network.
 
 ## Adding it in Infuse
 
 1. In Infuse, add a share and choose **Jellyfin**.
-2. On the same network, Spool appears in the list by itself as **Spool**. If it does not, enter the address of the machine Spool runs on and port 8096.
+2. On the same network, Spool appears in the list by itself as **Spool**. If it does not, enter the address of the machine Spool runs on and port 7979.
 3. Sign in with the name and password of one of the people in the settings.
 
 If an Apple TV says an error occurred on a server it received through iCloud from another device, remove the server on the Apple TV and add it again there.
@@ -53,11 +52,11 @@ Because nothing is converted, a file's full bitrate has to fit through the netwo
 
 ## Away from home
 
-Spool's door for players is plain HTTP with a simple sign-in. It is made for a private network. **Do not forward the port from your router to the internet.**
+What Spool serves players is plain HTTP with a simple sign-in. It is made for a private network. **Do not forward the port from your router to the internet.**
 
 To play away from home, put the player and the machine Spool runs on in the same private network:
 
-- **[Tailscale](https://tailscale.com)** or another WireGuard network. Install it on both, and give the player the machine's name on that network and port 8096. This is the simplest way and works on Apple TV.
+- **[Tailscale](https://tailscale.com)** or another WireGuard network. Install it on both, and give the player the machine's name on that network and port 7979. This is the simplest way and works on Apple TV.
 - **A VPN into your home network**, if your router offers one.
 
 Finding Spool by itself works only on the local network. Over a private network, enter the address by hand.
@@ -101,7 +100,7 @@ With Plex set up under Settings, Connections, each account has **Bring watched f
 
 ## Asking for something
 
-The players' address, opened in a browser, is a page where the people who play ask for a film or a series the library has not got: `http://<the machine>:8096`. They choose who they are, give their password if the account has one, search by name and ask.
+`/ask` at Spool's address, `http://<the machine>:7979/ask`, is a page where the people who play ask for a film or a series the library has not got. Someone who only watches also finds it in the menu, and signed in there is known here. Others choose who they are, give their password if the account has one, search by name and ask.
 
 - **What is asked for waits** under **Asked for** on Home and in Settings, People, with who asked. **Add it** adds it to the library and looks for it, as adding it under Discover would; **Not this time** turns it down.
 - **Whoever asked sees how it stands** on the same page: asked, on its way, ready to play, or not this time. A series is ready when its first episode is, and says how many it has.

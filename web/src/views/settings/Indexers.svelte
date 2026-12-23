@@ -16,6 +16,11 @@
   const nameOf = (ix: any) => ix.name?.trim() || (() => { try { return new URL(ix.url).hostname.replace(/^(api|www)\./, ''); } catch { return ''; } })();
   async function saveIndexer(ix: any) {
     const body = { ...ix, name: nameOf(ix), priority: Number(ix.priority), daily_requests: Number(ix.daily_requests) || 0, daily_grabs: Number(ix.daily_grabs) || 0, movie_categories: cats(ix.movie_categories), tv_categories: cats(ix.tv_categories) };
+    // Tried first, so a key copied wrong is found out now and not at the next search.
+    tests[`i${ix.id}`] = 'running';
+    const said = await api.post<any>('/indexers/test', { ...body, id: undefined }).catch((e) => ({ ok: false, message: e.message }));
+    tests[`i${ix.id}`] = said;
+    if (!said.ok && !confirm(`${body.name || 'It'} did not answer as an indexer should:\n\n${said.message}\n\nKeep it all the same?`)) return;
     const saved = await act(() => (ix.id ? api.put(`/indexers/${ix.id}`, body) : api.post('/indexers', body)), 'Saved');
     if (saved) indexers = await api.get('/indexers');
     loadStatus();

@@ -4,6 +4,8 @@
   import { api } from '../../lib/api';
   import { app, act, toast } from '../../lib/state.svelte';
   import { bytes } from '../../lib/format';
+  import FolderField from '../../components/FolderField.svelte';
+  import LibraryPlan from '../../components/LibraryPlan.svelte';
   import { conf, loadSettings, saveSettings, pick } from '../../lib/settings.svelte';
 
   const general = $derived(conf.g);
@@ -63,7 +65,7 @@
     setTimeout(loadLinks, 1500);
   }
   function addLink(from?: { name: string; url: string }) {
-    (general.links ??= []).push({ id: 0, name: from?.name ?? '', url: from?.url ?? '', key: '', folders: [], play_near: true, make: 'always' });
+    (general.links ??= []).push({ id: 0, name: from?.name ?? '', url: from?.url ?? '', key: '', folders: [], play_near: false, make: 'always' });
     if (from) quick.add(general.links.at(-1));
   }
   // Links begun from one that was found: its name and address are known, so the code is all there is to ask.
@@ -91,7 +93,7 @@
   });
   // A location is on the machine whose disks its folders are mounted under.
   const under = (folder: string, root: string) => !!root && !!folder && (folder === root || folder.startsWith(root.replace(/\/+$/, '') + '/'));
-  const linkFor = (l: any) => (general.links ?? []).find((h: any) => (h.folders ?? []).some((f: any) => under(l.movie_root, f.here) || under(l.series_root, f.here)));
+  const linkFor = (l: any) => (general.links ?? []).find((h: any) => (h.folders ?? []).some((f: any) => [l.movie_root, l.series_root, l.music_root, l.audiobook_root, l.video_root].some((root: string) => under(root, f.here))));
   // The folders a linked Spool shares, as this machine sees them, to choose a location's from.
   const sharedHere = (h: any): string[] => (linkOf(h.id)?.seen.shares ?? []).map((sh: any) => (h.folders ?? []).find((f: any) => f.there === sh.path)?.here).filter(Boolean);
   const sharedBy = (l: any) => {
@@ -127,14 +129,27 @@
   /** The folders on this location the user has settled. */
   const pickedOn = (id: number) => Object.entries(picks).filter(([folder]) => (foundBy[id]?.found ?? []).some((f: any) => f.folder === folder));
 
-  // A new library: one folder, and the rest is worked out beneath it.
-  let whole = $state('');
-  function useWhole() {
-    const at = whole.trim().replace(/\/+$/, '');
-    if (!at.startsWith('/')) return toast('A full path, starting with /', 'error');
-    Object.assign(main, { movie_root: `${at}/Movies`, series_root: `${at}/TV Shows`, music_root: `${at}/Music`, audiobook_root: `${at}/Audiobooks`, video_root: `${at}/Videos` });
-    if (!general.downloads_dir) general.downloads_dir = `${at}/Downloads`;
-    save();
+  // A new library: one folder, and the rest is worked out from what is in it.
+  async function useFolders(folders: Record<string, string>, there: boolean) {
+    const { downloads_dir, ...roots } = folders;
+    Object.assign(main, roots);
+    general.downloads_dir ||= downloads_dir;
+    if ((await save()) && there) lookThrough(0);
+  }
+  function removePlace(l: any, i: number) {
+    const n = placeOf(l.id)?.titles ?? 0;
+    if (l.id && !confirm(`Remove ${l.name || 'this location'}?\n\nIts files are not touched.${n ? ` The ${n} ${n === 1 ? 'title' : 'titles'} on it stay listed, but Spool no longer looks after them there.` : ''} It is removed when you save.`)) return;
+    general.locations.splice(i, 1);
+  }
+  async function unlink(h: any, i: number) {
+    if (!h.id) return general.links.splice(i, 1);
+    if (!confirm(`Unlink ${h.name || 'it'}?\n\nIts folders and files are not touched, and work for them is done from this machine across the network. It can be linked again with a new code.`)) return;
+    const said = await act(() => api.del<{ told: boolean }>(`/links/${h.id}`));
+    if (said === undefined) return;
+    toast(said.told ? `Unlinked. ${h.name} has a new code in its log, to be linked again with.` : `Unlinked here. ${h.name} did not take note of it: if it was linked with a code, run spool relink there before linking it again.`);
+    const fresh = await api.get<any>('/settings').catch(() => null);
+    if (fresh) general.links = fresh.links;
+    loadLinks();
   }
   async function load() {
     await loadSettings();
@@ -165,21 +180,17 @@
     </div>
     {#if main.movie_root || main.series_root || main.music_root || main.audiobook_root || main.video_root}<div class="mono small faint where">{[main.movie_root, main.series_root, main.music_root, main.audiobook_root, main.video_root].filter(Boolean).join(' · ')}</div>{/if}
     {#if !main.movie_root && !main.series_root}
-      <label class="field">One folder for the whole library
-        <div class="row"><input class="input mono grow" bind:value={whole} placeholder="/Volumes/Media" /><button class="btn primary" type="button" disabled={!whole.trim()} onclick={useWhole}>Use it</button></div>
-        <span class="hint">Movies, TV Shows, Music, Audiobooks, Videos and Downloads are made inside it. Or give each folder below.</span>
-      </label>
+      <p class="muted small">Choose the folder that holds the library, or where a new one should be.</p>
+      <LibraryPlan onuse={useFolders} />
     {/if}
-    <details open={!main.movie_root && !main.series_root}>
+    <details>
     <summary class="small">Folders</summary>
-    <div class="cols">
-      <label class="field">Movies<input class="input mono" bind:value={main.movie_root} placeholder="/Volumes/Media/Movies" /></label>
-      <label class="field">Series<input class="input mono" bind:value={main.series_root} placeholder="/Volumes/Media/TV Shows" /></label>
-    </div>
-    <label class="field">Music <span class="faint">(optional; a folder for each album)</span><input class="input mono" bind:value={main.music_root} placeholder="/Volumes/Media/Music" /></label>
-    <label class="field">Audiobooks <span class="faint">(optional; a folder for each author)</span><input class="input mono" bind:value={main.audiobook_root} placeholder="/Volumes/Media/Audiobooks" /></label>
-    <label class="field">Videos <span class="faint">(optional; from YouTube and other sites, a folder for each channel)</span><input class="input mono" bind:value={main.video_root} placeholder="/Volumes/Media/Videos" /></label>
-    <span class="hint">{main.volume ? `These are on the disk at ${main.volume}. While it is not mounted, Spool pauses instead of writing somewhere else.` : 'Spool works out which disk these are on, and pauses while a disk that can be unplugged is not there.'}</span>
+    <FolderField label="Movies" bind:value={main.movie_root} />
+    <FolderField label="Series" bind:value={main.series_root} />
+    <FolderField label="Music" optional="a folder for each album" bind:value={main.music_root} />
+    <FolderField label="Audiobooks" optional="a folder for each author" bind:value={main.audiobook_root} />
+    <FolderField label="Videos" optional="from YouTube and other sites, a folder for each channel" bind:value={main.video_root} />
+    <span class="hint">Spool keeps a small file named .spool-library in each of these. When a disk or a share is away, the file is too, and Spool waits for it instead of writing somewhere else.</span>
     <label class="check"><input type="radio" bind:group={general.new_titles_location} value={0} /> New titles go here</label>
     </details>
     {#if seen}{@render checked(0)}{/if}
@@ -201,13 +212,11 @@
       <details open={!l.id}>
       <summary class="small">Folders, and what Spool may do here</summary>
       <label class="field">Name<input class="input" bind:value={l.name} placeholder="NAS" /></label>
-      <div class="cols">
-        <label class="field">Movies<input class="input mono" bind:value={l.movie_root} list={sharedBy(l)} placeholder="/Volumes/NAS/movies" /></label>
-        <label class="field">Series<input class="input mono" bind:value={l.series_root} list={sharedBy(l)} placeholder="/Volumes/NAS/tv" /></label>
-      </div>
-      <label class="field">Music <span class="faint">(optional; a folder for each album)</span><input class="input mono" bind:value={l.music_root} list={sharedBy(l)} placeholder="/Volumes/NAS/music" /></label>
-      <label class="field">Audiobooks <span class="faint">(optional; a folder for each author)</span><input class="input mono" bind:value={l.audiobook_root} list={sharedBy(l)} placeholder="/Volumes/NAS/audiobooks" /></label>
-      <label class="field">Videos <span class="faint">(optional; from YouTube and other sites, a folder for each channel)</span><input class="input mono" bind:value={l.video_root} list={sharedBy(l)} placeholder="/Volumes/NAS/videos" /></label>
+    <FolderField label="Movies" bind:value={l.movie_root} list={sharedBy(l)} />
+    <FolderField label="Series" bind:value={l.series_root} list={sharedBy(l)} />
+    <FolderField label="Music" optional="a folder for each album" bind:value={l.music_root} list={sharedBy(l)} />
+    <FolderField label="Audiobooks" optional="a folder for each author" bind:value={l.audiobook_root} list={sharedBy(l)} />
+    <FolderField label="Videos" optional="from YouTube and other sites, a folder for each channel" bind:value={l.video_root} list={sharedBy(l)} />
       <label class="check"><input type="checkbox" bind:checked={l.manage} onchange={() => { if (!l.manage && general.new_titles_location === l.id) general.new_titles_location = 0; }} /> Let Spool change files here</label>
       <span class="hint">Off, Spool lists and plays what is here and changes nothing: no downloads, upgrades, renames, subtitles or deletions. On, it treats this location like the main one.</span>
       <div class="cols">
@@ -226,7 +235,7 @@
       </div>
       <span class="hint">Given to titles added here or brought in from here; titles already in the library keep theirs. A library kept as it is wants a profile with no size target and no upgrades.</span>
       {#if l.id}<label class="check"><input type="radio" bind:group={general.new_titles_location} value={l.id} disabled={!l.manage} /> New titles go here{#if !l.manage}<span class="faint small">&nbsp;(needs "Let Spool change files here")</span>{/if}</label>{/if}
-      <div><button class="btn small ghost danger" type="button" onclick={() => general.locations.splice(i, 1)}>Remove this location</button></div>
+      <div><button class="btn small ghost danger" type="button" onclick={() => removePlace(l, i)}>Remove this location</button></div>
       </details>
       {#if p}{@render checked(l.id)}{/if}
       {@render foundOn(l)}
@@ -286,7 +295,7 @@
     <div class="place">
       {#if now?.seen.problem}<p class="small warn">{now.seen.problem}</p>{/if}
       <label class="check"><input type="checkbox" bind:checked={h.play_near} /> Send players on the same network straight to it</label>
-      <span class="hint">A player on the same network as {h.name || 'this machine'} takes a film that is on its disks from it directly, with a ticket for that one film, and the film no longer passes through here. A device that reaches this Spool over Tailscale counts as on the network when it is at home. Away from home it is sent to {h.name || 'the machine'} over Tailscale, if {h.name || 'the machine'} is on your Tailscale under this name; if not, and for every other player, the film comes through this Spool.</span>
+      <span class="hint">A player on the same network as {h.name || 'this machine'} takes a film that is on its disks from it directly, with a ticket for that one film, and the film no longer passes through here. A device that reaches this Spool over Tailscale counts as on the network when it is at home. Away from home it is sent to {h.name || 'the machine'} over Tailscale, if {h.name || 'the machine'} is on your Tailscale under this name; if not, and for every other player, the film comes through this Spool. Leave it off if a player will not start films from {h.name || 'it'}: not every player follows when it is sent elsewhere.</span>
       {#if now?.seen.grants?.make}
         <label class="field">Give it compact versions to make
           <select class="input" bind:value={h.make}>
@@ -300,19 +309,19 @@
       {#if !h.id && quick.has(h)}
         <label class="field">The code {h.name} gave
           <div class="row"><input class="input mono grow" inputmode="numeric" autocomplete="off" bind:value={codes[i]} placeholder="1234 5678" /><button class="btn primary" type="button" disabled={!(codes[i] ?? '').trim() || linking === i} onclick={() => linkWithCode(h, i)}>{linking === i ? 'Linking…' : 'Link'}</button></div>
-          <span class="hint">It is in the helper's log, or is the one it was started with. Nothing else is needed: Spool finds its folders once the two are linked.</span>
+          <span class="hint">It is in the helper's log (<code>docker logs spool-helper</code>), or is the one it was started with. Nothing else is needed: Spool finds its folders once the two are linked.</span>
         </label>
       {/if}
       <details open={!h.id && !quick.has(h)}>
       <summary class="small">How it is reached</summary>
       <div class="cols">
         <label class="field">Name<input class="input" bind:value={h.name} placeholder="The NAS's name" /></label>
-        <label class="field">Address<input class="input mono" bind:value={h.url} placeholder="http://nas:7978" /></label>
+        <label class="field">Address<input class="input mono" bind:value={h.url} placeholder="http://nas:7978" /><span class="hint">If its address has changed, change it here; the link stays.</span></label>
       </div>
       <div class="cols">
         <label class="field">Code
           <div class="row"><input class="input mono grow" inputmode="numeric" autocomplete="off" bind:value={codes[i]} placeholder="1234 5678" /><button class="btn" type="button" disabled={!h.url || !(codes[i] ?? '').trim() || linking === i} onclick={() => linkWithCode(h, i)}>{linking === i ? 'Linking…' : 'Link'}</button></div>
-          <span class="hint">A helper started without a key prints a code in its log. Type it here and the two agree a key between themselves.</span>
+          <span class="hint">A helper prints a code in its log: <code>docker logs spool-helper</code>. Type it here and the two agree a key between themselves.</span>
         </label>
         <label class="field">Or its key<input class="input mono" type="password" autocomplete="off" bind:value={h.key} /><span class="hint">The key the helper was started with, if it was given one.</span></label>
       </div>
@@ -320,13 +329,13 @@
         <div class="field">Its folders, and where each is on this machine
           <div class="list">
             {#each now.folders ?? [] as f}<div class="small mono">{f.there} <span class="faint">is</span> {f.here}</div>{/each}
-            {#each now.unfound ?? [] as there}<div class="small mono warn">{there} <span class="faint">has not been found here</span></div>{/each}
+            {#each now.unfound ?? [] as there}<div class="small warn"><span class="mono">{there}</span> {now.troubles?.[there] ? `${now.troubles[there]}.` : 'has not been found here. Is its share mounted on this machine?'}</div>{/each}
           </div>
           <span class="hint">Spool finds these by itself: {h.name || 'the machine'} marks each of its folders, and the folder here with the same mark is the same folder. A folder is found once its share is mounted on this machine. Nothing is typed, so nothing can be typed wrong.</span>
           <div><button class="btn small" type="button" onclick={() => lookAgain(h)}>Look again</button></div>
         </div>
       {/if}
-      <div><button class="btn small ghost danger" type="button" onclick={() => general.links.splice(i, 1)}>Unlink {h.name || 'it'}</button></div>
+      <div><button class="btn small ghost danger" type="button" onclick={() => unlink(h, i)}>Unlink {h.name || 'it'}</button></div>
       </details>
     </div>
 {/snippet}
@@ -397,15 +406,15 @@
         </div>
       {/if}
       <div><button class="btn" type="button" onclick={() => addLink()}>Link another Spool</button></div>
-      <p class="hint">A linked Spool is, today, a helper: a small Spool on a machine that holds some of the disks, such as a NAS. It downloads, unpacks and files onto its own disks, moves titles between them, looks through its own folders and can hand a film to a player itself, so that nothing crosses the network to this machine and back. Without one, or while one cannot be reached, a location on another machine works across the share. See the <a href="https://rewtraw.github.io/spool/guide/helper.html" target="_blank" rel="noreferrer">guide</a>.</p>
+      <p class="hint"><b>Optional, and for the adventurous.</b> A linked Spool is, today, a helper: a small Spool on a machine that holds some of the disks, such as a NAS. It downloads, unpacks and files onto its own disks, moves titles between them, looks through its own folders and can hand a film to a player itself, so that nothing crosses the network to this machine and back. Without one, or while one cannot be reached, a location on another machine works across the share. When Spool runs in Docker it does not hear of others by itself, so their address is typed. See the <a href="https://rewtraw.github.io/spool/guide/helper.html" target="_blank" rel="noreferrer">guide</a>.</p>
       <p class="hint">Titles already in the library stay where they are. When the place chosen for new titles cannot be reached, they go to this machine's main location. A title being added can be put somewhere else from its own box.</p>
     </fieldset>
 
     <fieldset class="card">
       <legend>Downloads and room</legend>
-      <label class="field">Downloads<input class="input mono" bind:value={general.downloads_dir} placeholder="Beside Spool's data" /><span class="hint">Put this on the same disk as the library, so finished downloads are moved rather than copied.</span></label>
+      <FolderField label="Downloads" bind:value={general.downloads_dir} placeholder="Beside Spool's data" hint="Put this on the same disk as the library, so finished downloads are moved rather than copied." />
       <label class="field narrow">Keep free (GB)<input class="input" type="number" min="0" bind:value={general.min_free_gb} /><span class="hint">No download is started that would leave less than this free once unpacked. What does not fit waits for room.</span></label>
-      <label class="field">Second backup folder<input class="input mono" bind:value={general.backup_dir} autocomplete="off" placeholder="None" /><span class="hint">The nightly backup of Spool's database is copied here too. Choose a folder on another disk.</span></label>
+      <FolderField label="Second backup folder" bind:value={general.backup_dir} hint="The nightly backup of Spool's database is copied here too. Choose a folder on another disk." />
       <p class="hint">Replaced and deleted files wait a week in a <code>.spool-recycle</code> folder beside them; Activity, Space, empties it sooner.</p>
     </fieldset>
 

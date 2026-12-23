@@ -5,7 +5,7 @@
   import { app, act, loadProfiles, loadStatus } from '../lib/state.svelte';
   import { saveSettings } from '../lib/settings.svelte';
   import { bytes } from '../lib/format';
-  import Folders from './Folders.svelte';
+  import LibraryPlan from './LibraryPlan.svelte';
 
   let { items, onchange }: { items: any[]; onchange: () => void } = $props();
   const of = (id: string) => items.find((i) => i.id === id);
@@ -41,17 +41,33 @@
   }
 
   // ---- the library
-  let look = $state<any>(null);
-  const PARTS: [string, string][] = [['movie_root', 'Films'], ['series_root', 'Series'], ['music_root', 'Music'], ['audiobook_root', 'Audiobooks'], ['video_root', 'Videos'], ['downloads_dir', 'Downloads']];
-  const useFolder = () => during('library', async () => {
-    const { downloads_dir, ...roots } = Object.fromEntries(Object.entries(look.plan).map(([k, v]: any) => [k, v.path]));
+  const useFolders = (folders: Record<string, string>, there: boolean) => during('library', async () => {
+    const { downloads_dir, ...roots } = folders;
     const s = await api.get<any>('/settings');
     const locations = s.locations.map((l: any) => (l.id === 0 ? { ...l, ...roots } : l));
-    await api.patch('/settings', { locations, ...(s.downloads_dir ? {} : { downloads_dir }) });
+    await api.patch('/settings', { locations, ...(s.downloads_dir || !downloads_dir ? {} : { downloads_dir }) });
     // What is there already is looked for at once, to be chosen from.
-    if (look.plan.movie_root.there || look.plan.series_root.there) await api.post('/locations/0/look').catch(() => {});
+    if (there) await api.post('/locations/0/look').catch(() => {});
     did();
+    watchFound();
   });
+  // What the look came to: films and shows already on the disk, to be added from here.
+  let found = $state<any>(null);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  async function watchFound() {
+    clearTimeout(timer);
+    found = await api.get<any>('/locations/0/found').catch(() => null);
+    if (found?.running) timer = setTimeout(watchFound, 1500);
+  }
+  $effect(() => {
+    items;
+    watchFound();
+    return () => clearTimeout(timer);
+  });
+  const count = (state: string) => (found?.found ?? []).filter((f: any) => f.state === state).length;
+  async function addFound() {
+    if ((await act(() => api.post('/locations/0/add', { picks: [], monitor: false }), 'Adding them')) !== undefined) watchFound();
+  }
   const main = $derived(g?.locations?.[0]);
 
   // ---- a provider and an indexer. Those most people have, so an address need not be looked up.
@@ -136,20 +152,22 @@
           <p class="muted small">{of('library')?.done ? '' : of('library')?.detail} Each folder can be changed under <a href="#/settings/storage">Settings, Storage</a>{of('library')?.done ? ', where films and shows already on the disk are brought in' : ''}.</p>
         {:else}
           <p class="muted small">Choose the folder that holds your library, or where a new one should be. A large disk is best.</p>
-          <Folders onlook={(l) => ((look = l), (wrong.library = ''))} />
-          {#if look?.problem}<p class="wrong">{look.problem}.</p>
-          {:else if look}
-            <div class="plan">
-              {#each PARTS as [k, label]}<div><span class="muted">{label}</span><span class="mono break">{look.plan[k].path}</span><span class="chip" class:ok={look.plan[k].there}>{look.plan[k].there ? 'there already' : 'will be made'}</span></div>{/each}
-            </div>
-            <p class="faint small">Nothing already there is changed. If your folders are laid out some other way, give each one under <a href="#/settings/storage">Settings, Storage</a>.</p>
-          {/if}
-          {@render trouble('library')}
-          <div><button class="btn primary" type="button" disabled={!look || !!look.problem || !!busy} onclick={useFolder}>{busy === 'library' ? 'Saving…' : 'Use this folder'}</button></div>
+          <LibraryPlan onuse={useFolders} busy={busy === 'library'} wrong={wrong.library} />
         {/if}
       </div>
     {/if}
   </div>
+
+  {#if found && (found.running || count('new') || (count('unknown') && !of('tmdb')?.done))}
+    <div class="card found">
+      <span class="grow">
+        {#if found.running}<b>{found.step === 'adding' ? 'Adding what is on the disk' : 'Looking at what is on the disk'}</b><span class="line">{found.done} of {found.total || '…'} folders</span>
+        {:else if count('unknown') && !of('tmdb')?.done}<b>Films were found on the disk</b><span class="line">They are recognised once Film details, below, has its key.</span>
+        {:else}<b>{count('new')} films and series are on the disk already</b><span class="line">Adding them moves and changes nothing.</span>{/if}
+      </span>
+      {#if !found.running && count('new')}<a class="btn small ghost" href="#/settings/storage">See them</a><button class="btn small primary" type="button" onclick={addFound}>Add them</button>{/if}
+    </div>
+  {/if}
 
   <div class="card">
     {@render head('usenet', 'A Usenet provider', of('usenet')?.done, of('usenet')?.done ? 'Signed in' : 'Where downloads come from; a paid subscription, usually a few dollars a month')}
@@ -264,6 +282,13 @@
   }
   .begin > div:first-child {
     margin-bottom: 8px;
+  }
+  .found {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    padding: 14px 16px;
   }
   .top {
     display: flex;

@@ -25,8 +25,26 @@ pub(super) async fn link_find(State(app): State<App>, Path(id): Path<u32>) -> R<
     Ok(Json(json!(app.link_report())))
 }
 
-/// Link with the Spool at an address by the code it gave. The key the two agree is handed
-/// back for the link's settings, which are saved as any others are.
+/// End a link: the machine is told, so that it can be linked again, and Spool forgets it. One
+/// that cannot be told is forgotten all the same.
+pub(super) async fn link_remove(State(app): State<App>, Path(id): Path<u32>) -> R<Value> {
+    let link = app.remotes().into_iter().find(|r| r.conf.id == id).ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no such link".into()))?;
+    // What it was fetching is still going there, and here would be taken for lost.
+    // One that has gone for good has nothing under way that could be waited for.
+    let running = if !link.seen().reachable { 0 } else { link.jobs().iter().filter(|j| !j.state.is_terminal()).count() };
+    if running > 0 {
+        return Err(ApiError(StatusCode::CONFLICT, format!("{} has {running} {} under way. Let them finish or cancel them first", link.conf.name, if running == 1 { "download" } else { "downloads" })));
+    }
+    let told = link.forget().await;
+    app.settings.update(|g| {
+        g.links.retain(|l| l.id != id);
+        Ok(())
+    })?;
+    app.sync_remotes();
+    app.emit(Event::Locations);
+    Ok(Json(json!({"told": told})))
+}
+
 /// Link with another Spool by the code it gave. The two agree a key between themselves and
 /// Spool keeps the link at once: the key is never handed to the browser to save.
 pub(super) async fn link_pair(State(app): State<App>, Json(b): Json<Value>) -> R<Value> {
@@ -40,7 +58,7 @@ pub(super) async fn link_pair(State(app): State<App>, Json(b): Json<Value>) -> R
             let mut list = old.clone();
             match list.iter_mut().find(|l| l.url.trim_end_matches('/') == url) {
                 Some(l) => l.key = key.clone(),
-                None => list.push(crate::settings::LinkConf { name: name.clone(), url: url.clone(), key: key.clone(), play_near: true, ..Default::default() }),
+                None => list.push(crate::settings::LinkConf { name: name.clone(), url: url.clone(), key: key.clone(), ..Default::default() }),
             }
             (g.links, g.link_seq) = crate::remote::tidy_links(list, &old, g.link_seq).map_err(|e| anyhow::anyhow!(e))?;
             Ok(g.links.iter().find(|l| l.url.trim_end_matches('/') == url).map(|l| l.id).unwrap_or(0))
@@ -59,14 +77,7 @@ pub(super) async fn location_look(State(app): State<App>, Path(id): Path<u32>) -
     if app.adoption.lock().as_ref().is_some_and(|a| a.running) {
         return Err(ApiError(StatusCode::CONFLICT, "a location is already being looked through".into()));
     }
-    // Marked as under way before the reply, so whoever asks next sees this look and not the last.
-    *app.adoption.lock() = Some(crate::adopt::Adoption { location: id, running: true, step: "looking".into(), ..Default::default() });
-    tokio::spawn(async move {
-        if let Err(e) = app.adopt_look(id).await {
-            tracing::warn!(error = %e, "could not look through the location");
-            app.adoption_failed(&format!("{e:#}"));
-        }
-    });
+    app.look_through(id);
     Ok(Json(json!({"started": true})))
 }
 
@@ -75,6 +86,16 @@ pub(super) async fn location_check(State(app): State<App>, Path(id): Path<u32>) 
     let place = app.locations().into_iter().find(|l| l.id == id).ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no such location".into()))?;
     let lines = app.check_up(&place).await;
     Ok(Json(json!({"location": place.name, "ok": lines.iter().all(|l| l.ok), "checks": lines})))
+}
+
+/// Take a location's folders for the library as they are, on someone's word.
+pub(super) async fn location_trust(State(app): State<App>, Path(id): Path<u32>) -> R<Value> {
+    let place = app.locations().into_iter().find(|l| l.id == id).ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no such location".into()))?;
+    let again = app.clone();
+    let done = tokio::task::spawn_blocking(move || again.trust_location(&place)).await.map_err(anyhow::Error::from)?;
+    done.map_err(|why| ApiError(StatusCode::CONFLICT, why))?;
+    app.health_changed();
+    Ok(Json(json!({"ok": true})))
 }
 
 /// What the last look found, or how far it has got.

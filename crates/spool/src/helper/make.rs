@@ -89,7 +89,7 @@ impl Job {
 
 /// What this machine makes compact versions with: "hardware", "software", or "none".
 fn means() -> &'static str {
-    ways(crate::subs::ffmpeg_installed().as_deref(), false).first().map_or("none", |w| w.word())
+    ways(crate::subs::ffmpeg_installed().as_deref(), true).first().map_or("none", |w| w.word())
 }
 
 fn job_of(h: &Helper, id: &str) -> std::result::Result<Arc<Job>, Refused> {

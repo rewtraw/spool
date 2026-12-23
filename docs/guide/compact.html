@@ -163,7 +163,7 @@
 <p>They are made one at a time, in the background. Activity shows the one being made, how far it has got and how fast, and those waiting. Any of them can be cancelled there, and a cancelled one leaves nothing behind.</p>
 <p>A file is passed over when it is less than half again as big as its compact version would be, so a small film is not re-encoded for nothing.</p>
 <h2 id="how-long-and-with-what"><a href="#how-long-and-with-what">How long, and with what</a></h2>
-<p>Spool uses ffmpeg, and the machine&#39;s video hardware where ffmpeg offers it. The settings tab says which it found.</p>
+<p>Spool uses ffmpeg, and the machine&#39;s video hardware where ffmpeg offers it. The settings say what this machine makes them with. ffmpeg runs at a low priority, so that it gives way to everything else the machine does.</p>
 <div class="scroll"><table>
 <thead>
 <tr>
@@ -189,7 +189,7 @@
 </tr>
 </tbody></table></div>
 <p>Measured on a Mac mini with an M4. The video hardware does the reading, the resizing and the writing, and the processor is left nearly idle; when it cannot read a file, Spool falls back to the processor for the reading, and then, if you allow it, for everything.</p>
-<p>On Linux Spool encodes on the processor.</p>
+<p><strong>On Linux, in Docker and on a NAS, Spool cannot use graphics hardware yet,</strong> Intel&#39;s and NVIDIA&#39;s included, and makes them on the processor. That is slow: on a small NAS a film can take many hours. Spool says so before it puts a whole library in line. A Mac in the house can make them instead; see below.</p>
 <h2 id="more-machines-to-make-them"><a href="#more-machines-to-make-them">More machines to make them</a></h2>
 <p>Making compact versions is the one job that goes faster with more computers. Any Mac in the house with Apple silicon can make them alongside the machine Spool runs on, and each one added makes about as many again.</p>
 <p>Such a machine holds none of the library and needs no shared folder. Spool gives it one film at a time. It reads the film from Spool over the network, makes the compact version on its video hardware, and Spool brings the result back, checks it and files it as it would one made at home. Spool&#39;s own machine goes on making its own meanwhile. Activity shows each film with the machine making it. Films kept on a NAS are read from it one at a time, however many machines are making: reading and writing several films at once keeps a NAS too busy to answer anything else, such as a film being played.</p>
@@ -223,8 +223,8 @@
 <td>The rate for sound that has to be converted. 640 is the most Dolby Digital Plus is usually given.</td>
 </tr>
 <tr>
-<td>Use the processor when the video hardware cannot</td>
-<td>Off, a file the hardware cannot do is reported and left.</td>
+<td>Use the processor when there is no video hardware for a file</td>
+<td>Off, only video hardware is used, here or on a linked machine; a file it cannot do is reported and left, and a machine with none makes nothing.</td>
 </tr>
 <tr>
 <td>For titles on a location Spool only reads</td>

@@ -26,6 +26,11 @@ impl Location {
     pub(crate) fn holds(&self, path: &str) -> Option<usize> {
         [&self.movie_root, &self.series_root, &self.video_root].into_iter().filter(|r| !r.is_empty() && Path::new(path).starts_with(r)).map(|r| r.len()).max()
     }
+
+    /// The folders it has.
+    pub(crate) fn roots(&self) -> Vec<&String> {
+        [&self.movie_root, &self.series_root, &self.music_root, &self.audiobook_root, &self.video_root].into_iter().filter(|r| !r.is_empty()).collect()
+    }
 }
 
 /// How long a location that was there may take to answer before it counts as gone.
@@ -50,31 +55,141 @@ fn counts_as_there(answer: Answer, was: bool, silent: std::time::Duration) -> bo
     }
 }
 
-/// Is the location there to be read? A network share that has gone away can keep a caller
-/// waiting, so this only ever runs on a thread of its own.
-fn probe(l: &Location) -> Answer {
-    let read = |dir: &str| std::fs::read_dir(dir).and_then(|mut d| d.next().transpose()).map(|_| ());
-    let answer = |r: std::io::Result<()>| match r {
-        Ok(()) => Answer::There,
-        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => Answer::Slow,
-        Err(_) => Answer::Gone,
-    };
-    if !l.volume.is_empty() {
-        if !is_mount_point(Path::new(&l.volume)) {
-            return Answer::Gone;
+/// A file Spool keeps in each library folder it may change. A share or a disk that has gone
+/// leaves an empty folder where it was mounted, which looks like a library with nothing in it;
+/// with this gone too, Spool knows better than to believe it, or to write there.
+pub const MARK: &str = ".spool-library";
+
+/// Folders that have been given their mark, by path.
+const MARKED: &str = "library_marks";
+
+impl App {
+    /// Whether a library folder is itself, and not the empty place where it is mounted: Ok(None)
+    /// when it is, else why it is not. It has its mark, or something of the library in it. One
+    /// Spool may change is given its mark once it is known to be itself.
+    fn root_missing(&self, root: &str, manage: bool) -> std::io::Result<Option<String>> {
+        let dir = Path::new(root);
+        let mut anything = false;
+        for e in std::fs::read_dir(dir)? {
+            if !e?.file_name().to_string_lossy().starts_with('.') {
+                anything = true;
+                break;
+            }
         }
-        return answer(read(&l.volume));
+        let mark = dir.join(MARK);
+        let marked: Vec<String> = self.db.get_setting(MARKED);
+        let was = marked.iter().any(|m| m == root);
+        if mark.try_exists()? {
+            if !was {
+                self.keep_mark(root);
+            }
+            return Ok(None);
+        }
+        if was || !anything {
+            let known = self.db.folders_with_files(root).map_err(std::io::Error::other)?;
+            if !known.iter().any(|t| Path::new(t).is_dir()) {
+                if was {
+                    return Ok(Some(format!("{root} is there, but it is not the folder Spool knows: its {MARK} file and the titles in it are missing. Its disk or share is most likely not connected")));
+                }
+                if !known.is_empty() {
+                    return Ok(Some(format!("{root} is empty, though titles are kept in it. Its disk or share is most likely not connected")));
+                }
+            }
+        }
+        if manage {
+            self.mark_root(root);
+        }
+        Ok(None)
     }
-    // Films and series decide whether a location is there; music and audiobook folders do only
-    // when they are all there is. One that cannot be read is found out when it is scanned.
-    let mut roots: Vec<&String> = [&l.movie_root, &l.series_root].into_iter().filter(|r| !r.is_empty()).collect();
-    if roots.is_empty() {
-        roots.extend([&l.music_root, &l.audiobook_root, &l.video_root].into_iter().filter(|r| !r.is_empty()));
+
+    fn keep_mark(&self, root: &str) {
+        // One at a time: two folders are looked at at once.
+        static KEEPING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one = KEEPING.lock().unwrap_or_else(|e| e.into_inner());
+        let mut marked: Vec<String> = self.db.get_setting(MARKED);
+        if !marked.iter().any(|m| m == root) {
+            marked.push(root.to_string());
+            let _ = self.db.set_setting(MARKED, &marked);
+        }
     }
-    if roots.is_empty() {
-        return Answer::Gone;
+
+    /// Put Spool's mark in a folder. One it may not write in goes without.
+    fn mark_root(&self, root: &str) -> bool {
+        let at = Path::new(root).join(MARK);
+        let made = std::fs::OpenOptions::new().write(true).create_new(true).open(&at).and_then(|mut f| std::io::Write::write_all(&mut f, b"Spool keeps this file here to tell this folder from the empty one left when its disk or share is not connected.\nLeave it where it is.\n"));
+        let there = made.is_ok() || at.is_file();
+        if there {
+            self.keep_mark(root);
+        }
+        there
     }
-    roots.into_iter().map(|r| answer(read(r))).find(|a| *a != Answer::There).unwrap_or(Answer::There)
+
+    /// Take a location's folders as they are now for the library, when someone says they are:
+    /// a new disk where the old one was, say.
+    pub fn trust_location(&self, l: &Location) -> Result<(), String> {
+        for root in l.roots().into_iter().filter(|r| Path::new(r.as_str()).is_dir()) {
+            if !self.mark_root(root) {
+                return Err(crate::app::folder_problem(root).unwrap_or_else(|| format!("Spool could not write in {root}")));
+            }
+        }
+        self.check_location(l);
+        Ok(())
+    }
+
+    /// Whether the library folder a title is in is there at this moment, looked at now and not
+    /// as last found: asked before anything is written into it, and before a file not seen in
+    /// it is taken to be gone. Err says why not.
+    pub fn folder_there(&self, path: &str) -> Result<(), String> {
+        for l in self.locations() {
+            let holding = l.roots().into_iter().filter(|r| Path::new(path).starts_with(r)).max_by_key(|r| r.len());
+            let Some(root) = holding else { continue };
+            if !l.volume.is_empty() && !is_mount_point(Path::new(&l.volume)) {
+                return Err(format!("{} is not mounted", l.volume));
+            }
+            return match self.root_missing(root, l.manage) {
+                Ok(None) => Ok(()),
+                Ok(Some(why)) => Err(why),
+                Err(e) => Err(format!("{root} cannot be read ({e})")),
+            };
+        }
+        Ok(())
+    }
+
+    /// Is the location there to be read, and if not, why? A network share that has gone away
+    /// can keep a caller waiting, so this only ever runs on a thread of its own.
+    fn look_at_location(&self, l: &Location) -> (Answer, String) {
+        let failed = |at: &str, e: std::io::Error| match e.kind() {
+            std::io::ErrorKind::TimedOut => (Answer::Slow, format!("{at} does not answer")),
+            std::io::ErrorKind::NotFound => (Answer::Gone, format!("{at} is not there. Its disk or share is not connected, or it was renamed")),
+            _ => (Answer::Gone, format!("{at} cannot be read ({e})")),
+        };
+        if !l.volume.is_empty() {
+            if !is_mount_point(Path::new(&l.volume)) {
+                return (Answer::Gone, format!("{} is not mounted", l.volume));
+            }
+            if let Err(e) = std::fs::read_dir(&l.volume).and_then(|mut d| d.next().transpose()) {
+                return failed(&l.volume, e);
+            }
+        }
+        // Films and series decide whether a location is there; music and audiobook folders do only
+        // when they are all there is. One that cannot be read is found out when it is scanned.
+        let mut roots: Vec<&String> = [&l.movie_root, &l.series_root].into_iter().filter(|r| !r.is_empty()).collect();
+        if roots.is_empty() {
+            roots = l.roots();
+        }
+        // The main location is there from the start, before it has been given any folder.
+        if roots.is_empty() && l.id != 0 {
+            return (Answer::Gone, "it has no folders".into());
+        }
+        for root in roots {
+            match self.root_missing(root, l.manage) {
+                Ok(None) => {}
+                Ok(Some(why)) => return (Answer::Gone, why),
+                Err(e) => return failed(root, e),
+            }
+        }
+        (Answer::There, String::new())
+    }
 }
 
 /// Every location with whether it can be reached, as of one moment.
@@ -162,6 +277,11 @@ impl App {
         if l.id == 0 {
             return self.volume_ok();
         }
+        self.location_heard(l)
+    }
+
+    /// What a location last said, or says now if it has not been asked.
+    pub(crate) fn location_heard(&self, l: &Location) -> bool {
         let known = self.location_state.lock().get(&l.id).copied();
         // One that has been silent too long is gone, whether or not it has been looked at since.
         if known == Some(true) && self.location_slow.lock().get(&l.id).is_some_and(|since| since.elapsed() >= SILENT_IS_GONE) {
@@ -182,7 +302,8 @@ impl App {
         let (app, loc) = (self.clone(), l.clone());
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let answer = probe(&loc);
+            let (answer, why) = app.look_at_location(&loc);
+            app.location_why.lock().insert(loc.id, why);
             app.location_checking.lock().remove(&loc.id);
             let _ = tx.send(app.heard(&loc, answer));
         });
@@ -216,6 +337,10 @@ impl App {
             (_, true) => tracing::info!(location = %l.name, "the location can be reached"),
             (_, false) => tracing::warn!(location = %l.name, "the location cannot be reached; its titles are offline"),
         }
+        // What waits for the main one is seen to by whoever watches it, with the downloads.
+        if l.id == 0 {
+            return;
+        }
         self.location_changes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if before.is_some() {
             self.emit(Event::Locations);
@@ -228,11 +353,15 @@ impl App {
         }
     }
 
-    /// Look at every further location again, and forget those that are no longer set up.
+    /// Look at every location again, and forget those that are no longer set up.
     pub fn watch_locations(&self) {
         let all = self.locations();
         self.location_state.lock().retain(|id, _| all.iter().any(|l| l.id == *id));
-        for l in all.iter().filter(|l| l.id != 0) {
+        for l in &all {
+            // Asking for a disk macOS has not allowed Spool to read yet would only wait.
+            if cfg!(target_os = "macos") && l.id == 0 && !l.volume.is_empty() && self.volume_access.load(std::sync::atomic::Ordering::Relaxed) != 2 {
+                continue;
+            }
             self.check_location(l);
         }
     }
@@ -333,7 +462,8 @@ impl App {
             .filter(|(l, on)| l.id != 0 && !on)
             .map(|(l, _)| {
                 let n = titles.iter().filter(|t| l.holds(&t.path).is_some()).count();
-                format!("{} cannot be reached. Its {n} title{} are offline until it returns.", l.name, if n == 1 { "" } else { "s" })
+                let why = self.location_why.lock().get(&l.id).filter(|w| !w.is_empty()).map(|w| format!(": {w}")).unwrap_or_default();
+                format!("{} cannot be reached{why}. {} offline until it returns.", l.name, if n == 1 { "Its one title is".into() } else { format!("Its {n} titles are") })
             })
             .collect()
     }
@@ -353,13 +483,5 @@ mod tests {
         assert!(!counts_as_there(Answer::Slow, false, s(0)), "one not reached yet is away until it answers");
         assert!(!counts_as_there(Answer::Gone, true, s(0)), "one that says it is gone is gone at once");
         assert!(counts_as_there(Answer::There, false, s(500)));
-    }
-
-    #[test]
-    fn a_missing_folder_is_gone_and_a_present_one_there() {
-        let dir = tempfile::tempdir().unwrap();
-        let at = |root: &Path| Location { id: 1, name: "Shelf".into(), movie_root: root.to_string_lossy().to_string(), series_root: String::new(), music_root: String::new(), audiobook_root: String::new(), video_root: String::new(), volume: String::new(), manage: true, movie_profile: 0, series_profile: 0 };
-        assert_eq!(probe(&at(dir.path())), Answer::There);
-        assert_eq!(probe(&at(&dir.path().join("nowhere"))), Answer::Gone);
     }
 }

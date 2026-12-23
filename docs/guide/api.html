@@ -115,7 +115,7 @@
 <p>For an AI assistant, use the <a href="assistants.html">MCP endpoint</a> instead.</p>
 <h2 id="signing-in"><a href="#signing-in">Signing in</a></h2>
 <p>While nobody has a password, the API answers only to its key, to <code>GET /api/session</code> (which then says <code>unclaimed</code>) and to <code>POST /api/claim</code>, which takes a <code>name</code> and a <code>password</code> of eight letters or more, makes them the person who runs Spool and signs that browser in. It works once.</p>
-<p>Spool answers to its address and to names only the local network can give it. A name of its own, such as <code>spool.example.com</code> behind a reverse proxy, is added under Settings, People (<code>hosts</code>) or in <code>SPOOL_HOSTS</code>; any other is refused with 421.</p>
+<p>Spool answers to its address and to names only the local network can give it. A name of its own, such as <code>spool.example.com</code> behind a reverse proxy, is added under Settings, Connections (<code>hosts</code>) or in <code>SPOOL_HOSTS</code>; any other is refused with 421.</p>
 <p>Once anyone has one, send Spool&#39;s key with each request:</p>
 <pre><code class="language-sh">curl -H &quot;X-Api-Key: &lt;key&gt;&quot; http://localhost:7979/api/status
 </code></pre>

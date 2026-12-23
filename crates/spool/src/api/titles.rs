@@ -257,14 +257,13 @@ pub(super) async fn get_title(State(app): State<App>, who: Option<axum::Extensio
     // A film, or each episode held, can be handed to a player on the device the app is open on.
     if v["offline"].as_bool() != Some(true) {
         let sources = app.compact_sources(&t)?;
-        let port = crate::settings::fixed::players_port();
         if t.kind == Kind::Movie {
             if let Some(file) = sources.first() {
-                v["play"] = json!({"port": port, "path": app.play_path(file)});
+                v["play"] = json!({"path": app.play_path(file)});
             }
         } else if !sources.is_empty() {
             let files: serde_json::Map<String, Value> = sources.iter().filter(|f| !unseen.contains(&f.id)).map(|f| (f.id.to_string(), json!(app.play_path(f)))).collect();
-            v["play"] = json!({"port": port, "files": files});
+            v["play"] = json!({"files": files});
         }
     }
     super::watched::mark_title(&app, who, &t, &mut v)?;

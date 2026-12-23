@@ -106,7 +106,7 @@
     <aside class="side">
       <details open>
         <summary>Guides</summary>
-        <nav class="inner" aria-label="Guides"><a class="home" href="./">All guides</a><p>Start here</p><a class="on" aria-current="page" href="getting-started.html">Getting started</a><a class="sub" href="#install-it">Install it</a><a class="sub" href="#the-first-settings">The first settings</a><a class="sub" href="#when-something-does-not-work">When something does not work</a><a class="sub" href="#reaching-it-by-a-name-of-its-own">Reaching it by a name of its own</a><a class="sub" href="#pausing-it">Pausing it</a><a class="sub" href="#coming-from-radarr-sonarr-and-sabnzbd">Coming from Radarr, Sonarr and SABnzbd</a><a class="sub" href="#running-it-as-a-service">Running it as a service</a><a class="sub" href="#the-command-line">The command line</a><a class="sub" href="#where-spool-keeps-its-data">Where Spool keeps its data</a><a class="sub" href="#next">Next</a><a href="your-library.html">Your library</a><p>Using it</p><a href="locations.html">More than one place</a><a href="helper.html">A helper on the NAS</a><a href="players.html">On a television</a><a href="plex.html">Beside Plex</a><a href="collections.html">Collections and anime</a><a href="compact.html">Compact versions</a><a href="videos.html">Videos and lists</a><a href="clips.html">Clips</a><a href="local-files.html">Files it recognises</a><a href="assistants.html">AI assistants</a><p>Reference</p><a href="api.html">The HTTP API</a><a href="architecture.html">How it is put together</a><a href="ideas.html">Ideas</a></nav>
+        <nav class="inner" aria-label="Guides"><a class="home" href="./">All guides</a><p>Start here</p><a class="on" aria-current="page" href="getting-started.html">Getting started</a><a class="sub" href="#install-it">Install it</a><a class="sub" href="#the-first-settings">The first settings</a><a class="sub" href="#when-something-does-not-work">When something does not work</a><a class="sub" href="#reaching-it-by-a-name-of-its-own">Reaching it by a name of its own</a><a class="sub" href="#a-forgotten-password">A forgotten password</a><a class="sub" href="#pausing-it">Pausing it</a><a class="sub" href="#coming-from-radarr-sonarr-and-sabnzbd">Coming from Radarr, Sonarr and SABnzbd</a><a class="sub" href="#running-it-as-a-service">Running it as a service</a><a class="sub" href="#the-command-line">The command line</a><a class="sub" href="#where-spool-keeps-its-data">Where Spool keeps its data</a><a class="sub" href="#next">Next</a><a href="your-library.html">Your library</a><p>Using it</p><a href="locations.html">More than one place</a><a href="helper.html">A helper on the NAS</a><a href="players.html">On a television</a><a href="plex.html">Beside Plex</a><a href="collections.html">Collections and anime</a><a href="compact.html">Compact versions</a><a href="videos.html">Videos and lists</a><a href="clips.html">Clips</a><a href="local-files.html">Files it recognises</a><a href="assistants.html">AI assistants</a><p>Reference</p><a href="api.html">The HTTP API</a><a href="architecture.html">How it is put together</a><a href="ideas.html">Ideas</a></nav>
       </details>
     </aside>
     <article>
@@ -115,15 +115,15 @@
 <h2 id="install-it"><a href="#install-it">Install it</a></h2>
 <h3 id="with-docker"><a href="#with-docker">With Docker</a></h3>
 <pre><code class="language-sh">curl -O https://raw.githubusercontent.com/rewtraw/spool/main/compose.yaml
-$EDITOR compose.yaml               # set the user and the path to your media
+$EDITOR compose.yaml               # change the lines marked CHANGE: your user, your media folder
 docker compose up -d               # http://localhost:7979
 </code></pre>
 <p>It runs on Intel and ARM machines. To update, <code>docker compose pull &amp;&amp; docker compose up -d</code>.</p>
-<p>The image carries the helper tools Spool calls. Everything Spool keeps lives in <code>/data</code>.</p>
+<p>The image carries the helper tools Spool calls. Everything Spool keeps lives in <code>/data</code>. <code>PUID</code> and <code>PGID</code> are the user and group that own your media, so that what Spool files belongs to them; <code>id</code> in a terminal says what yours are, and they can be changed later. <code>UMASK</code> is what is taken away from the permissions of what it makes.</p>
 <p>Mount the library and the downloads folder under one path. A finished download is then moved into the library, which takes no time, instead of being copied.</p>
 <p>If Spool runs on one machine and the library is on a NAS, the NAS can run <a href="helper.html">a helper</a>: the same image, doing the downloading and filing on the NAS&#39;s own disks.</p>
 <p>On <strong>Unraid</strong>, save <a href="https://github.com/rewtraw/spool/blob/main/deploy/unraid/spool.xml">spool.xml</a> in <code>/boot/config/plugins/dockerMan/templates-user/</code>, then choose Spool under Docker, Add Container.</p>
-<p>On <strong>TrueNAS SCALE</strong>, add it as a custom app with the same settings as <a href="https://github.com/rewtraw/spool/blob/main/compose.yaml">compose.yaml</a>: port 7979, storage for <code>/data</code>, your media dataset at <code>/media</code>, and the apps user (568) as the user.</p>
+<p>On <strong>TrueNAS SCALE</strong>, add it as a custom app with the same settings as <a href="https://github.com/rewtraw/spool/blob/main/compose.yaml">compose.yaml</a>: port 7979, storage for <code>/data</code>, your media dataset at <code>/media</code>, and 568 for both <code>PUID</code> and <code>PGID</code>, which is the apps user.</p>
 <h3 id="from-source"><a href="#from-source">From source</a></h3>
 <p>You need Rust, <a href="https://bun.sh">Bun</a>, and four helper tools: <code>par2</code> for repair, <code>7zz</code> for extraction, and <code>ffprobe</code> and <code>ffmpeg</code> for reading media files and checking subtitles.</p>
 <pre><code class="language-sh">brew install par2 sevenzip ffmpeg                # macOS
@@ -137,10 +137,10 @@ cargo run --release -p spool -- serve            # http://localhost:7979
 <h2 id="the-first-settings"><a href="#the-first-settings">The first settings</a></h2>
 <p>Open the web app. A new Spool first asks who runs it: a name, and a password of eight letters or more. Nothing else answers until that is done, so do it before anyone else can reach the address. Then Home shows what Spool needs, each a card that is done where it stands. Take them in any order, now or later; each is tried before it is kept, and folds away once it works:</p>
 <ol>
-<li><strong>Your library.</strong> Look through the disks and choose a folder. Spool shows how much room it has and what it would use inside it: folders for films, series, music, audiobooks, videos and downloads that are there already are used as they are, and the others are made. Folders laid out some other way are given one by one under Settings, Storage. If the library is on a disk that can be unplugged, Spool works that out, and pauses while the disk is not there instead of writing somewhere else.</li>
+<li><strong>Your library.</strong> Look through the disks and choose a folder. Spool shows how much room it has and what it would use inside it: folders for films, series, music, audiobooks, videos and downloads that are there already are used as they are, and the others are made. If the folder you choose is your films folder itself, Spool says so, and puts the rest beside it. Any part can be put elsewhere or left out before you agree. Films and series already there are counted, and Home offers to add them. If the library is on a disk that can be unplugged, Spool works that out, and pauses while the disk is not there instead of writing somewhere else.</li>
 <li><strong>A Usenet provider.</strong> Choose it from the list or type its address, and give the username and password you have there. Spool signs in before saving them.</li>
 <li><strong>An indexer.</strong> Its address and your API key, which is on your account page there.</li>
-<li><strong>Film details.</strong> A free key from <a href="https://www.themoviedb.org/settings/api">themoviedb.org</a>. Films are looked up with it; series come from TVmaze, which needs none.</li>
+<li><strong>Film details.</strong> A free key from <a href="https://www.themoviedb.org/settings/api">themoviedb.org</a>. Films are looked up with it; series come from TVmaze, which needs none. Films found on the disk before the key was given are looked up once it is.</li>
 </ol>
 <p><strong>Picture</strong> chooses how good new titles should be, and how big. <strong>Coming from Radarr or Sonarr?</strong> brings a library over; see <a href="#coming-from-radarr-sonarr-and-sabnzbd">below</a>.</p>
 <p>When all four are given, Home asks for a first film or series and follows it: what was found, which release was chosen and why, the download, and its place in the library. After that Home is the household&#39;s own page.</p>
@@ -164,7 +164,7 @@ cargo run --release -p spool -- serve            # http://localhost:7979
 </tr>
 <tr>
 <td>Connections</td>
-<td>Usenet, indexers, TMDB, Plex, OpenSubtitles, books, signing in to video sites, and AI access.</td>
+<td>Usenet, indexers, TMDB, Plex, OpenSubtitles, books, signing in to video sites, sharing, names of its own, the phone shortcut, and AI access.</td>
 </tr>
 <tr>
 <td>People</td>
@@ -176,7 +176,13 @@ cargo run --release -p spool -- serve            # http://localhost:7979
 <p><strong>Health</strong> lists everything Spool depends on and whether it works: the library&#39;s disks and folders, room for downloads, linked machines, each Usenet provider and indexer, TMDB, the programs Spool calls, backups, players, and tasks that failed. What needs putting right comes first, with a button that goes to where it is done. Open it from the light at the foot of the menu, or on a phone from the top of Home; the light turns red when something does not work, and Home says what.</p>
 <p>Spool looks each minute, and signs in to the providers every few hours. <strong>Try everything now</strong> does it all at once. It asks each indexer for its newest releases too, which counts as one of the day&#39;s requests there.</p>
 <h2 id="reaching-it-by-a-name-of-its-own"><a href="#reaching-it-by-a-name-of-its-own">Reaching it by a name of its own</a></h2>
-<p>Spool answers to its address and to its names on the local network. Behind a reverse proxy, or at a name such as <code>spool.example.com</code>, give it the name under Settings, People, <strong>Names Spool answers to</strong>, or set <code>SPOOL_HOSTS</code> where it runs (a list with commas). Any other name is refused, which stops a web page elsewhere from passing itself off as Spool. An account with no password cannot sign in to the web app that way.</p>
+<p>Spool answers to its address and to its names on the local network. Behind a reverse proxy, or at a name such as <code>spool.example.com</code>, give it the name under Settings, Connections, <strong>Names Spool answers to</strong>, or set <code>SPOOL_HOSTS</code> where it runs (a list with commas). Any other name is refused, which stops a web page elsewhere from passing itself off as Spool. An account with no password cannot sign in that way, in the web app or in a player, and players are not told who has an account.</p>
+<h2 id="a-forgotten-password"><a href="#a-forgotten-password">A forgotten password</a></h2>
+<p>Someone who runs Spool can give anyone else a new password under Settings, People. For the one who runs it, ask the machine itself:</p>
+<pre><code class="language-sh">docker exec -it spool spool password     # in Docker
+spool password                           # elsewhere, as the user Spool runs as
+</code></pre>
+<p>It makes a new one and prints it; change it under Settings, People once you are in. Give a name after it when more than one person runs Spool. Everyone who runs Spool has a password; someone who only watches may do without.</p>
 <h2 id="pausing-it"><a href="#pausing-it">Pausing it</a></h2>
 <p><strong>Pause</strong>, at the top of Activity, stops Spool doing anything by itself: it still reads the indexer feeds and notes what it would download and why, but downloads nothing of its own accord, and downloads under way wait. What someone asks for while it is paused is put in line, to start when it is set going again. A pause lasts until <strong>Resume</strong>, through restarts. From the command line:</p>
 <pre><code class="language-sh">spool pause
@@ -238,6 +244,8 @@ spool shadow-report ...             # compare with Radarr&#39;s and Sonarr&#39;s
 spool check-subtitles VIDEO SUBS    # is this subtitle file in time? --fix corrects it
 spool download x.nzb --out DIR      # run one NZB through the engine, outside the library
 spool backup DEST                   # write a consistent copy of the database
+spool password [NAME]               # give someone a new password
+spool relink                        # on a helper: forget its link, to link it again with a code
 </code></pre>
 <h2 id="where-spool-keeps-its-data"><a href="#where-spool-keeps-its-data">Where Spool keeps its data</a></h2>
 <div class="scroll"><table>
@@ -260,7 +268,7 @@ spool backup DEST                   # write a consistent copy of the database
 <td><code>/data</code></td>
 </tr>
 </tbody></table></div>
-<p><code>--data-dir</code> or <code>SPOOL_DATA_DIR</code> puts it elsewhere. The folder holds the database, the saved NZBs, cached artwork, the log and a nightly backup. The database contains indexer keys and Usenet passwords. It is created readable only by its owner, and so are its backups. Settings, General, Connections can name a second folder on another disk for a copy of the backup.</p>
+<p><code>--data-dir</code> or <code>SPOOL_DATA_DIR</code> puts it elsewhere. The folder holds the database, the saved NZBs, cached artwork, the log and a nightly backup. The database contains indexer keys and Usenet passwords. It is created readable only by its owner, and so are its backups. Settings, Storage can name a second folder on another disk for a copy of the backup.</p>
 <h2 id="next"><a href="#next">Next</a></h2>
 <ul>
 <li><a href="your-library.html">Your library and what Spool does to it</a></li>
