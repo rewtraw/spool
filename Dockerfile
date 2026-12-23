@@ -37,11 +37,26 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
  && file="7z$(echo "$SEVENZIP_VERSION" | tr -d .)-linux-${arch}.tar.xz" \
  && curl -fsSL "https://github.com/ip7z/7zip/releases/download/${SEVENZIP_VERSION}/${file}" | tar -xJ -C /usr/local/bin 7zz
 
-FROM debian:bookworm-slim
+# yt-dlp, which fetches videos, from its authors: sites change and only a recent one reads them,
+# so an image is given the newest there is, or the one named, checked against their list.
+FROM debian:bookworm-slim AS ytdlp
+ARG TARGETARCH
+ARG YT_DLP_VERSION=latest
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
+ && case "$TARGETARCH" in arm64) file=yt-dlp_linux_aarch64 ;; *) file=yt-dlp_linux ;; esac \
+ && case "$YT_DLP_VERSION" in latest) from=latest/download ;; *) from="download/$YT_DLP_VERSION" ;; esac \
+ && cd /tmp && for f in "$file" SHA2-256SUMS; do curl -fsSLO "https://github.com/yt-dlp/yt-dlp/releases/$from/$f"; done \
+ && grep " $file\$" SHA2-256SUMS | sha256sum -c - \
+ && install -m 755 "$file" /usr/local/bin/yt-dlp
+
+FROM debian:bookworm-slim AS final
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates par2 ffmpeg tini \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=sevenzip /usr/local/bin/7zz /usr/local/bin/7zz
+COPY --from=ytdlp /usr/local/bin/yt-dlp /usr/local/bin/yt-dlp
+# What yt-dlp reads YouTube with.
+COPY --from=denoland/deno:bin /deno /usr/local/bin/deno
 COPY --from=spool /src/target/release/spool /usr/local/bin/spool
 
 # Everything Spool keeps (database, backups, saved NZBs, artwork, log) lives in /data.

@@ -145,6 +145,7 @@
 <p>Instagram, and some posts on X, are shown only to someone signed in. Under <strong>Discover → Videos → Signing in to sites</strong>, name a browser on the machine Spool runs on (<code>safari</code>, <code>chrome</code>, <code>firefox</code>) to borrow its sign-in, after signing in to the site there, or give the full path of a cookies.txt file exported from a browser.</p>
 <h3 id="what-it-needs"><a href="#what-it-needs">What it needs</a></h3>
 <ul>
+<li>In a container, nothing: the image has these, and <code>docker compose pull</code> brings a newer yt-dlp each week. Otherwise:</li>
 <li><strong>yt-dlp</strong>, on the machine Spool runs on: <code>brew install yt-dlp</code>, or <code>pip install yt-dlp</code>. Spool looks for it where package managers put it; <code>SPOOL_YT_DLP</code> names another. Keep it up to date: sites change, and yt-dlp follows them.</li>
 <li><strong>ffmpeg</strong>, to join a video&#39;s picture and sound, and <strong>deno</strong> or <strong>node</strong>, which yt-dlp needs to read YouTube. Spool runs yt-dlp with a search path that includes Homebrew&#39;s folders, so a service started by the system finds them.</li>
 <li><strong>A videos folder</strong>, set on a location under Settings → Storage, on a location Spool may change.</li>

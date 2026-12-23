@@ -205,9 +205,9 @@ Spool and a helper settle what they both understand when they connect. Each kind
 
 Update the two together when you can. If they have no version of the work in common, Spool leaves the helper unused and says so in a notice.
 
-The image is built and published by GitHub each time the main branch changes, as `ghcr.io/rewtraw/spool:latest`.
+The image is published by GitHub: `ghcr.io/rewtraw/spool:latest` is the last release, and `edge` the main branch as it stands.
 
-`deploy/helper.sh` updates a helper on TrueNAS SCALE over SSH: it waits for the image of the current commit to be built, asks the helper whether a restart would interrupt anything, pulls the image and restarts the app. `deploy/deploy.sh` runs it after updating Spool when `SPOOL_HELPER_HOST` is set. Its settings go in `deploy/local.env`, which is not tracked:
+`deploy/helper.sh` updates a helper on TrueNAS SCALE over SSH: it builds the image from your checkout, asks the helper whether a restart would interrupt anything, hands the image over and restarts the app. `deploy/deploy.sh` runs it after updating Spool when `SPOOL_HELPER_HOST` is set. Its settings go in `deploy/local.env`, which is not tracked:
 
 ```sh
 SPOOL_HELPER_HOST=root@nas            # where to reach the NAS over SSH

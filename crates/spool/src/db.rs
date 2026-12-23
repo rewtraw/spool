@@ -797,6 +797,13 @@ impl Db {
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.busy_timeout(std::time::Duration::from_secs(10))?;
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        anyhow::ensure!(version as usize <= MIGRATIONS.len(), "this library was last used by a newer Spool than this one, which cannot read it. Install the newer one again, or put back the copy it wrote under backups before it changed the database");
+        // A new database has nothing to keep, and one in memory nowhere to keep it.
+        if let Some(at) = conn.path().filter(|p| version > 0 && (version as usize) < MIGRATIONS.len() && !p.is_empty()) {
+            let dir = Path::new(at).with_file_name("backups");
+            std::fs::create_dir_all(&dir)?;
+            copy_to(&conn, &dir.join(format!("before-upgrade-{version}.sqlite"))).context("the database is to be upgraded, and could not be copied first; there may be no room on the disk")?;
+        }
         for (i, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
             conn.execute_batch(&format!("BEGIN; {sql} PRAGMA user_version = {}; COMMIT;", i + 1)).with_context(|| format!("migration {}", i + 1))?;
         }
@@ -841,13 +848,17 @@ impl Db {
     /// Write a consistent copy of the database to `dest`, readable by this user alone: it
     /// holds every key and password the database does.
     pub fn backup(&self, dest: &Path) -> Result<()> {
-        use std::os::unix::fs::OpenOptionsExt;
-        let _ = std::fs::remove_file(dest);
-        // Made empty and private first, so the copy is never readable by others even for a moment.
-        std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(dest)?;
-        self.with(|c| c.execute("VACUUM INTO ?1", [dest.to_string_lossy()]))?;
-        Ok(())
+        copy_to(&self.0.lock(), dest)
     }
+}
+
+fn copy_to(conn: &Connection, dest: &Path) -> Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let _ = std::fs::remove_file(dest);
+    // Made empty and private first, so the copy is never readable by others even for a moment.
+    std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(dest)?;
+    conn.execute("VACUUM INTO ?1", [dest.to_string_lossy()])?;
+    Ok(())
 }
 
 pub fn now() -> i64 {
@@ -856,4 +867,36 @@ pub fn now() -> i64 {
 
 pub fn json<T: DeserializeOwned>(s: String) -> rusqlite::Result<T> {
     serde_json::from_str(&s).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_database_is_copied_before_it_is_upgraded_and_a_newer_one_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().join("spool.db");
+        let backups = dir.path().join("backups");
+        // As a Spool one step behind left it.
+        let old = MIGRATIONS.len() - 1;
+        let conn = Connection::open(&at).unwrap();
+        for sql in &MIGRATIONS[..old] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.execute_batch(&format!("INSERT INTO settings(key, value) VALUES ('kept', '1'); PRAGMA user_version = {old};")).unwrap();
+        drop(conn);
+        let version = |p: &Path| Connection::open(p).unwrap().query_row("PRAGMA user_version", [], |r| r.get::<_, usize>(0)).unwrap();
+        assert_eq!(Db::open(&at).unwrap().get_setting::<i64>("kept"), 1);
+        let copy = backups.join(format!("before-upgrade-{old}.sqlite"));
+        assert_eq!((version(&at), version(&copy)), (MIGRATIONS.len(), old));
+
+        // Nothing to upgrade, nothing copied.
+        std::fs::remove_file(&copy).unwrap();
+        Db::open(&at).unwrap();
+        assert!(!copy.exists());
+
+        Connection::open(&at).unwrap().execute_batch(&format!("PRAGMA user_version = {};", MIGRATIONS.len() + 1)).unwrap();
+        assert!(Db::open(&at).err().unwrap().to_string().contains("newer Spool"));
+    }
 }

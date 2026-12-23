@@ -7,11 +7,12 @@ Spool runs on macOS and Linux, natively or in a container. It needs a Usenet pro
 ### With Docker
 
 ```sh
-git clone https://github.com/rewtraw/spool && cd spool
-mkdir -p data                      # owned by the user in compose.yaml
+curl -O https://raw.githubusercontent.com/rewtraw/spool/main/compose.yaml
 $EDITOR compose.yaml               # set the user and the path to your media
-docker compose up -d --build       # http://localhost:7979
+docker compose up -d               # http://localhost:7979
 ```
+
+It runs on Intel and ARM machines. To update, `docker compose pull && docker compose up -d`.
 
 The image carries the helper tools Spool calls. Everything Spool keeps lives in `/data`.
 
@@ -19,7 +20,9 @@ Mount the library and the downloads folder under one path. A finished download i
 
 If Spool runs on one machine and the library is on a NAS, the NAS can run [a helper](helper.md): the same image, doing the downloading and filing on the NAS's own disks.
 
-On **TrueNAS SCALE**, add it as a custom app with the same settings as [compose.yaml](https://github.com/rewtraw/spool/blob/main/compose.yaml): port 7979, a dataset for `/data`, your media dataset at `/media`, and the apps user (568) as the user.
+On **Unraid**, save [spool.xml](https://github.com/rewtraw/spool/blob/main/deploy/unraid/spool.xml) in `/boot/config/plugins/dockerMan/templates-user/`, then choose Spool under Docker, Add Container.
+
+On **TrueNAS SCALE**, add it as a custom app with the same settings as [compose.yaml](https://github.com/rewtraw/spool/blob/main/compose.yaml): port 7979, storage for `/data`, your media dataset at `/media`, and the apps user (568) as the user.
 
 ### From source
 

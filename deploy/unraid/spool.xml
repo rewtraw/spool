@@ -1,0 +1,22 @@
+<?xml version="1.0"?>
+<!-- Spool for Unraid. Until it is in Community Applications: save this file in
+     /boot/config/plugins/dockerMan/templates-user/ and pick it under Docker, Add Container. -->
+<Container version="2">
+  <Name>Spool</Name>
+  <Repository>ghcr.io/rewtraw/spool:latest</Repository>
+  <Registry>https://github.com/rewtraw/spool/pkgs/container/spool</Registry>
+  <Network>bridge</Network>
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/rewtraw/spool/issues</Support>
+  <Project>https://github.com/rewtraw/spool</Project>
+  <Overview>Finds, downloads, verifies and files films and series from Usenet: one service with one queue and one web app. Needs a Usenet provider and a Newznab indexer.</Overview>
+  <Category>Downloaders: MediaApp:Video MediaServer:Video</Category>
+  <WebUI>http://[IP]:[PORT:7979]/</WebUI>
+  <Icon>https://raw.githubusercontent.com/rewtraw/spool/main/web/public/icon-512.png</Icon>
+  <ExtraParams>--user 99:100</ExtraParams>
+  <Config Name="Web app" Target="7979" Default="7979" Mode="tcp" Description="Where Spool is opened in a browser." Type="Port" Display="always" Required="true" Mask="false">7979</Config>
+  <Config Name="Players" Target="8096" Default="8096" Mode="tcp" Description="For Infuse and other players that speak to Jellyfin, once turned on under Settings, People. Change it if Jellyfin runs here too." Type="Port" Display="always" Required="false" Mask="false">8096</Config>
+  <Config Name="Media" Target="/media" Default="/mnt/user/data" Mode="rw" Description="The share that holds the library and the downloads. One share for both, so that a finished download is moved into place instead of copied." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/data</Config>
+  <Config Name="Appdata" Target="/data" Default="/mnt/user/appdata/spool" Mode="rw" Description="What Spool keeps: its database, backups, saved NZBs and artwork." Type="Path" Display="advanced" Required="true" Mask="false">/mnt/user/appdata/spool</Config>
+</Container>

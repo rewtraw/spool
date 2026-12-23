@@ -1,9 +1,16 @@
 name: CI
 
-# Runs on pull requests and on demand.
+# Runs on each change to main, on pull requests, before a release (image.yml) and on demand.
 on:
+  push:
+    branches: [main]
+    paths-ignore: ["docs/guide/**", "docs/assets/**"]
   pull_request:
   workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -34,6 +41,7 @@ jobs:
         run: cargo test --workspace
 
   image:
+    # image.yml builds what is on main and what is released; here it is tried before that.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -50,5 +58,5 @@ jobs:
           # A folder that was not shared with the container is refused.
           curl -s -b jar -X PATCH -H 'content-type: application/json' -d '{"downloads_dir":"/downloads"}' localhost:7979/api/settings | grep -q 'inside the container'
           curl -fsS localhost:7979/ | grep -qi '<title>'
-          docker exec spool sh -c 'par2 -V >/dev/null && 7zz i | grep -qi rar && ffprobe -version >/dev/null && test -f /data/spool.db && test -f /data/spool.log'
+          docker exec spool sh -c 'par2 -V >/dev/null && 7zz i | grep -qi rar && ffprobe -version >/dev/null && yt-dlp --version && deno --version && test -f /data/spool.db && test -f /data/spool.log'
           docker logs spool | tail -5

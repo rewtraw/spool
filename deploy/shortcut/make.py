@@ -13,7 +13,7 @@ def field(k,v): return {"WFItemType":0,"WFKey":plain(k),"WFValue":v}
 def dic(items): return {"Value":{"WFDictionaryFieldValueItems":items},"WFSerializationType":"WFDictionaryFieldValue"}
 acts=[
  {"WFWorkflowActionIdentifier":"is.workflow.actions.gettext","WFWorkflowActionParameters":{"UUID":K,"WFTextActionText":""}},
- {"WFWorkflowActionIdentifier":"is.workflow.actions.gettext","WFWorkflowActionParameters":{"UUID":A,"WFTextActionText":"http://casper:7979"}},
+ {"WFWorkflowActionIdentifier":"is.workflow.actions.gettext","WFWorkflowActionParameters":{"UUID":A,"WFTextActionText":"http://spool:7979"}},
  {"WFWorkflowActionIdentifier":"is.workflow.actions.downloadurl","WFWorkflowActionParameters":{"UUID":C,
    "WFURL":tokens(O+"/api/videos",[(0,out(A,"Text"))]),"WFHTTPMethod":"POST","WFHTTPBodyType":"JSON","ShowHeaders":True,
    "WFHTTPHeaders":dic([field("X-Api-Key",tokens(O,[(0,out(K,"Text"))]))]),
@@ -34,5 +34,5 @@ wf={"WFWorkflowClientVersion":"2607.0.2","WFWorkflowMinimumClientVersion":900,"W
  "WFWorkflowOutputContentItemClasses":[],"WFWorkflowActions":acts,
  "WFWorkflowImportQuestions":[
   {"ActionIndex":0,"Category":"Parameter","ParameterKey":"WFTextActionText","DefaultValue":"","Text":"Spool's key. Copy it in Spool under Settings, People, Phone shortcut."},
-  {"ActionIndex":1,"Category":"Parameter","ParameterKey":"WFTextActionText","DefaultValue":"http://casper:7979","Text":"Spool's address, as it is opened on this phone."}]}
+  {"ActionIndex":1,"Category":"Parameter","ParameterKey":"WFTextActionText","DefaultValue":"http://spool:7979","Text":"Spool's address, as it is opened on this phone."}]}
 plistlib.dump(wf,open(sys.argv[1],"wb"),fmt=plistlib.FMT_BINARY)

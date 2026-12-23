@@ -114,15 +114,16 @@
 <p>Spool runs on macOS and Linux, natively or in a container. It needs a Usenet provider, a Newznab indexer and somewhere to keep the library. It does not use torrents.</p>
 <h2 id="install-it"><a href="#install-it">Install it</a></h2>
 <h3 id="with-docker"><a href="#with-docker">With Docker</a></h3>
-<pre><code class="language-sh">git clone https://github.com/rewtraw/spool &amp;&amp; cd spool
-mkdir -p data                      # owned by the user in compose.yaml
+<pre><code class="language-sh">curl -O https://raw.githubusercontent.com/rewtraw/spool/main/compose.yaml
 $EDITOR compose.yaml               # set the user and the path to your media
-docker compose up -d --build       # http://localhost:7979
+docker compose up -d               # http://localhost:7979
 </code></pre>
+<p>It runs on Intel and ARM machines. To update, <code>docker compose pull &amp;&amp; docker compose up -d</code>.</p>
 <p>The image carries the helper tools Spool calls. Everything Spool keeps lives in <code>/data</code>.</p>
 <p>Mount the library and the downloads folder under one path. A finished download is then moved into the library, which takes no time, instead of being copied.</p>
 <p>If Spool runs on one machine and the library is on a NAS, the NAS can run <a href="helper.html">a helper</a>: the same image, doing the downloading and filing on the NAS&#39;s own disks.</p>
-<p>On <strong>TrueNAS SCALE</strong>, add it as a custom app with the same settings as <a href="https://github.com/rewtraw/spool/blob/main/compose.yaml">compose.yaml</a>: port 7979, a dataset for <code>/data</code>, your media dataset at <code>/media</code>, and the apps user (568) as the user.</p>
+<p>On <strong>Unraid</strong>, save <a href="https://github.com/rewtraw/spool/blob/main/deploy/unraid/spool.xml">spool.xml</a> in <code>/boot/config/plugins/dockerMan/templates-user/</code>, then choose Spool under Docker, Add Container.</p>
+<p>On <strong>TrueNAS SCALE</strong>, add it as a custom app with the same settings as <a href="https://github.com/rewtraw/spool/blob/main/compose.yaml">compose.yaml</a>: port 7979, storage for <code>/data</code>, your media dataset at <code>/media</code>, and the apps user (568) as the user.</p>
 <h3 id="from-source"><a href="#from-source">From source</a></h3>
 <p>You need Rust, <a href="https://bun.sh">Bun</a>, and four helper tools: <code>par2</code> for repair, <code>7zz</code> for extraction, and <code>ffprobe</code> and <code>ffmpeg</code> for reading media files and checking subtitles.</p>
 <pre><code class="language-sh">brew install par2 sevenzip ffmpeg                # macOS

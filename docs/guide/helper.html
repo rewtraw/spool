@@ -322,8 +322,8 @@ volumes:
 <h2 id="keeping-the-two-in-step"><a href="#keeping-the-two-in-step">Keeping the two in step</a></h2>
 <p>Spool and a helper settle what they both understand when they connect. Each kind of thing a helper does, work and playing, is spoken in versions of its own, and the two use the newest they share. So a helper a release or two behind Spool goes on doing whatever both still understand, and the settings page says what that is. A helper from before this was so has the work and nothing else, as it always did.</p>
 <p>Update the two together when you can. If they have no version of the work in common, Spool leaves the helper unused and says so in a notice.</p>
-<p>The image is built and published by GitHub each time the main branch changes, as <code>ghcr.io/rewtraw/spool:latest</code>.</p>
-<p><code>deploy/helper.sh</code> updates a helper on TrueNAS SCALE over SSH: it waits for the image of the current commit to be built, asks the helper whether a restart would interrupt anything, pulls the image and restarts the app. <code>deploy/deploy.sh</code> runs it after updating Spool when <code>SPOOL_HELPER_HOST</code> is set. Its settings go in <code>deploy/local.env</code>, which is not tracked:</p>
+<p>The image is published by GitHub: <code>ghcr.io/rewtraw/spool:latest</code> is the last release, and <code>edge</code> the main branch as it stands.</p>
+<p><code>deploy/helper.sh</code> updates a helper on TrueNAS SCALE over SSH: it builds the image from your checkout, asks the helper whether a restart would interrupt anything, hands the image over and restarts the app. <code>deploy/deploy.sh</code> runs it after updating Spool when <code>SPOOL_HELPER_HOST</code> is set. Its settings go in <code>deploy/local.env</code>, which is not tracked:</p>
 <pre><code class="language-sh">SPOOL_HELPER_HOST=root@nas            # where to reach the NAS over SSH
 SPOOL_HELPER_URL=http://nas:7978      # where the helper answers
 SPOOL_HELPER_KEY=&lt;the helper&#39;s key&gt;
